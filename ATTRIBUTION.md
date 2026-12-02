@@ -33,6 +33,13 @@ Way tags shown in the inspector are fetched live from the [OSM API](https://wiki
 [Overpass API](https://overpass-api.de/) instance operated by FOSSGIS e.V., with
 [overpass.private.coffee](https://overpass.private.coffee/) (Private.coffee) and the OSM API as fallbacks.
 
+## Reference reading
+
+The code of [datex2-xml2json](https://github.com/datex2-tools/datex2-xml2json) (EUPL-1.2) was
+considered to understand how the German DATEX II profiles (the roadworks profiles 04-00-00 and
+04-03-00) are interpreted, for example the weight limits in `laneRestriction`. It is not a
+dependency of this project, and no code from it is copied or included.
+
 ## DATEX II data
 
 The repository contains no DATEX II data from any publisher. Test fixtures are hand-written. Feeds

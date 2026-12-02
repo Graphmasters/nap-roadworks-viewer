@@ -38,12 +38,25 @@ records stay fast. Filters:
 - **Passability**: passable, restricted, closed, conditional, conflicting, unknown (see
   [Passability and contradictions](passability.md)).
 - **Location**: on the map, not drawable, OpenLR present.
-- **active now**: records whose validity includes the current time.
+- **Vehicle restriction**: any vehicles, limited to vehicles, all traffic (every record that is not
+  limited to vehicles; see [Closures for some vehicles](passability.md#closures-for-some-vehicles)).
+- **Validity**: any validity, continuous, scheduled (see
+  [Continuous or scheduled](passability.md#continuous-or-scheduled)).
+- **active now**: records in force at the current time. The filter honours the validity periods,
+  recurring times of day, recurring days, weeks and months, exception periods and the status
+  `suspended`. A record whose schedule cannot be evaluated stays visible: for example a recurring
+  time of day or day of the week when neither the time itself, nor its period's start or end, nor
+  the overall window has a UTC offset, or a recurrence the viewer does not evaluate.
 - **Lane configuration** (only for feeds with lane status codes): reversible lane, hard shoulder open or
   closed, narrowed or closed lane, parking lane and restrictions, cycleway and pedestrian path open or
   closed. The same icons mark records in the Situation section of the Record tab.
 - **Search** over id, situation id, road number and name, description, record type and management
   types.
+
+In the **Vehicle restriction** and **Validity** selects, each option except the "any …" one shows
+how many records it keeps.
+Rows carry small tags: **vehicles** for a record limited to some vehicles, **schedule** for a
+scheduled record. Hover a tag for details.
 
 Keyboard: ↑ / ↓ move through the list, Esc clears the selection.
 
@@ -87,12 +100,43 @@ in the URL.
 
 | Tab | Shows |
 |---|---|
-| **Record** | Type, validity, management types, cause links, situation with its other records, location methods, the drawn geometry with its source and confidence (*direct* or *approximate*), and OpenLR references: their points and road classes (FRC, LFRCNP) as published, with the OSM road class hierarchy for comparison. |
+| **Record** | Type, validity and restrictions ([below](#validity-and-restrictions)), management types, cause links, situation with its other records, location methods, the drawn geometry with its source and confidence (*direct* or *approximate*), and OpenLR references: their points and road classes (FRC, LFRCNP) as published, with the OSM road class hierarchy for comparison. |
 | **QA** | Which [RTTI criteria](rtti.md) this record holds down and why, then every finding about the record. |
 | **XML** | The original XML of the record or of its whole situation, cut from the file. |
 | **Lanes** | DATEX II lane status next to the OSM lane layout of the matched way ([details](matching-lanes.md#lanes)). |
 | **Matching** | OSM road candidates with their score components ([details](matching-lanes.md#matching)). |
 | **OSM** | Tags of the selected or matched OSM way, each linked to the OSM wiki. |
+
+### Validity and restrictions
+
+The **Record** tab shows two blocks. A record limited to some vehicles also gets a **vehicles only**
+badge next to its type.
+
+**Restrictions** (when the record names vehicles or limits): a badge **Limited to vehicles** for a
+record limited to some vehicles, or **All traffic** for a record that reports a full closure and is
+not limited; then what the record says: vehicle types, load type, criteria such as gross weight with
+its operator and, in DATEX II v3, its weight type (for example `> 12 (maximumPermitted)`), the
+weight limit for the whole carriageway, the residual height, the vehicles involved, and a small
+table of lane limits (lane, maximum weight, minimum width). A vehicle selector with content the
+viewer does not read, for example DATEX II v3 `emissions`, adds the row "Vehicle criteria: not
+interpreted"; it still limits the record. The table leaves out a weight-only entry for the whole
+carriageway when it is the only entry with a whole-carriageway weight, because the row "Max weight,
+whole carriageway" already shows it; with several such weights, it lists all of them, because that
+row shows only the smallest. Weights are shown as published, without a unit
+([why](limitations.md#vehicles-and-validity)). Comments of the type `heavyDutyTransportRestriction`
+or `additionalRestriction` appear here too.
+
+**Validity**: the status in words, a badge **Continuous** or **Scheduled**, the overall window with
+its duration, the explicit periods (merged where they touch or overlap), recurring periods, and
+exceptions as "Except: …". A badge says whether the record is **In force now**, **Not in force
+now**, or **Schedule not evaluated** when a time cannot be read, when a recurring time or day has
+no UTC offset (neither its own, nor its period's, nor the overall window's), or when the answer
+depends on a recurrence the viewer does not evaluate.
+
+The overall window and the explicit periods are shown in UTC; hover one to see it as published.
+Recurring times of day are shown as published, with their UTC offset when the feed writes one, for
+example `Mon–Fri 22:00+02:00–06:00+02:00`. Recurrence elements the viewer reads but does not
+evaluate are shown with "(not evaluated)", for example "special days (not evaluated)".
 
 ## XSD validation
 

@@ -17,6 +17,11 @@ import {
   v3Lrp,
   v3Record,
   v3Situation,
+  LINE_C,
+  CARRIAGEWAY_WEIGHT_IMPACT,
+  V2_WEIGHT_CLOSURE,
+  v2Period,
+  v2Rec,
 } from './fixtures'
 
 const run = (xml: string) => analyseDatex(sourceFromBytes(xml))
@@ -167,6 +172,55 @@ describe('RTTI 5-Star indicators', () => {
     const noEnd = await run(v2Doc(v2Situation('V-1', v2Record('V-1-W', line(LINE_A), '', { to: '' }))))
     expect(recordsWith(noEnd, 'RTTI-VAL-01')).toEqual(['V-1-W'])
     expect(ceiling(noEnd, 'plannedRoadworks', 'validity')).toBe(0)
+  })
+
+  // Pin: the vehicle-scope and validity rework must not move any RTTI score.
+  it('scores validity and vehicle classes as before the vehicle-scope and validity rework', async () => {
+    // V3_RICH: recurring periods and a forVehiclesWithCharacteristicsOf selector give 5★.
+    const rich = await run(V3_RICH)
+    expect(ceiling(rich, 'plannedRoadworks', 'validity')).toBe(5)
+    expect(ceiling(rich, 'plannedClosure', 'validity')).toBe(5)
+    expect(ceiling(rich, 'plannedRoadworks', 'vehicleClassification')).toBe(5)
+
+    // A weight limit of the German roadworks profiles is not a vehicle classification, on works or on a closure.
+    const weight = await run(v2Doc(v2Situation('W-0', v2Rec('W-0-W', LINE_C, { impact: CARRIAGEWAY_WEIGHT_IMPACT }))))
+    // On a record that reports no closure the weight limit is shown, but limits nothing.
+    expect(weight.events[0]!.vehicleScope?.limited).toBe(false)
+    expect(ceiling(weight, 'plannedRoadworks', 'vehicleClassification')).toBe(2)
+    expect(ceiling(weight, 'plannedRoadworks', 'validity')).toBe(2)
+    expect(ceiling(await run(V2_WEIGHT_CLOSURE), 'plannedClosure', 'validity')).toBe(2)
+
+    // A validPeriod that only repeats the overall window still shows the schedule capability.
+    const redundant = await run(
+      v2Doc(
+        v2Situation(
+          'W-1',
+          v2Rec('W-1-W', LINE_C, { impact: CARRIAGEWAY_WEIGHT_IMPACT, periods: v2Period('2026-06-10T00:00:00+02:00', '2026-06-20T00:00:00+02:00', '<recurringDayWeekMonthPeriod/>') }),
+        ),
+      ),
+    )
+    expect(redundant.events[0]!.validity.schedule).toBe('continuous')
+    expect(ceiling(redundant, 'plannedRoadworks', 'validity')).toBe(5)
+    expect(ceiling(redundant, 'plannedRoadworks', 'vehicleClassification')).toBe(2)
+
+    // Vehicles involved (vehicleCharacteristics) count as a vehicle classification, as before.
+    const involved = await run(v2Doc(v2Situation('W-2', v2Rec('W-2-W', LINE_C, { after: '<vehicleCharacteristics><vehicleType>lorry</vehicleType></vehicleCharacteristics>' }))))
+    expect(involved.rtti!.recordUseCase['W-2-W']).toBe('plannedRoadworks')
+    expect(involved.events[0]!.vehicleScope?.sources).toEqual(['vehicleCharacteristics'])
+    expect(ceiling(involved, 'plannedRoadworks', 'vehicleClassification')).toBe(5)
+
+    // A selector with content the viewer does not read: the old code counted any text leaf, so 5★ stays.
+    const unread = await run(
+      v2Doc(
+        v2Situation(
+          'W-3',
+          v2Rec('W-3-W', LINE_C, { after: '<forVehiclesWithCharacteristicsOf><emissions><emissionClassificationEuro>euro5</emissionClassificationEuro></emissions></forVehiclesWithCharacteristicsOf>' }),
+        ),
+      ),
+    )
+    expect(unread.rtti!.recordUseCase['W-3-W']).toBe('plannedRoadworks')
+    expect(unread.events[0]!.vehicleScope?.summary).toEqual(['criteria not interpreted'])
+    expect(ceiling(unread, 'plannedRoadworks', 'vehicleClassification')).toBe(5)
   })
 
   it('explains per record which criteria it holds down and why', async () => {

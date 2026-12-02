@@ -7,7 +7,10 @@ import {
   compareLanes,
   describeOpenlr,
   FINDINGS_PER_RULE,
+  isActiveAt,
   laneCategoriesOf,
+  mergedIntervals,
+  reportsFullClosure,
   linesOf,
   osmLaneAttributes,
   recordWayOrientation,
@@ -28,6 +31,22 @@ import { LAYER_LABEL, RULE_TITLE } from './report'
 import { stars } from './rtti'
 import { PASS_LABEL, TYPE_LABEL } from './records'
 import { laneCategoryIcon } from './lane-icons'
+import {
+  ACTIVITY_KIND,
+  ACTIVITY_TEXT,
+  exceptionText,
+  intervalText,
+  involvedVehicles,
+  isRestrictionComment,
+  laneRows,
+  periodText,
+  SCHEDULE_TEXT,
+  scopeRows,
+  tabledRestrictions,
+  timelineSegments,
+  validityStatusText,
+  WEIGHT_NOTE,
+} from './restrictions'
 
 export type Tab = 'record' | 'qa' | 'xml' | 'lanes' | 'osm' | 'match'
 
@@ -143,7 +162,14 @@ function renderRecord(el: HTMLElement, r: AnalysisResult, e: RoadEvent) {
   const p = r.recordPassability[e.id]
   append(el, 
     h('h2', null, e.description ?? e.recordType ?? e.id),
-    h('p', null, badge(TYPE_LABEL[e.type], `type-${e.type}`), ' ', p ? badge(PASS_LABEL[p.classification], `pass-${p.classification}`) : null),
+    h(
+      'p',
+      null,
+      badge(TYPE_LABEL[e.type], `type-${e.type}`),
+      e.vehicleScope?.limited ? [' ', badge('vehicles only', 'warning')] : null,
+      ' ',
+      p ? badge(PASS_LABEL[p.classification], `pass-${p.classification}`) : null,
+    ),
     dl([
       ['Record id', [h('code', null, e.id), e.version ? ` v${e.version}` : '']],
       ['Situation', h('code', null, e.situationId)],
@@ -154,9 +180,6 @@ function renderRecord(el: HTMLElement, r: AnalysisResult, e: RoadEvent) {
       ['Cause', [e.causeType, e.causeRecordIds.length ? ` → ${e.causeRecordIds.join(', ')}` : ''].join('') || undefined],
       ['Created', e.createdAt ? formatTime(e.createdAt) : undefined],
       ['Version time', e.versionTime ? formatTime(e.versionTime) : undefined],
-      ['Valid from', formatTime(e.validFrom)],
-      ['Valid to', formatTime(e.validTo)],
-      ['Validity', [e.validityStatus, e.hasPeriods ? ' · restricted periods' : ''].join('') || undefined],
       ['Road', [e.roadNumber, e.roadName].filter(Boolean).join(' · ') || undefined],
       ['Carriageway', e.carriageway],
       ['Length affected', e.lengthAffected !== undefined ? `${e.lengthAffected.toLocaleString('en')} m` : undefined],
@@ -164,7 +187,6 @@ function renderRecord(el: HTMLElement, r: AnalysisResult, e: RoadEvent) {
       ['Work type', e.workTypes.join(', ') || undefined],
       ['Lane detail', laneDetailText(e) || undefined],
       ['Speed', [e.speedManagementTypes.join(', '), e.temporarySpeedLimit !== undefined ? `${e.temporarySpeedLimit} km/h` : ''].filter(Boolean).join(' · ') || undefined],
-      ['Vehicles', e.vehicleCharacteristics.join(', ') || undefined],
       ['Lanes', e.laneCodes.length ? e.laneCodes.map((c) => `${c.field}=${c.value}`).join(', ') : undefined],
       ['Lane impact', laneImpactText(e) || undefined],
       ['Location methods', e.locationMethods.join(', ') || 'none'],
@@ -173,14 +195,81 @@ function renderRecord(el: HTMLElement, r: AnalysisResult, e: RoadEvent) {
       ['Line', String(e.span.line)],
     ]),
   )
+  const restrictionComments = e.comments.filter(isRestrictionComment)
+  renderRestrictions(el, e, restrictionComments)
+  renderValidity(el, e)
   append(el, h('h3', null, 'OpenLR'), e.openlr.length ? e.openlr.map(openlrBlock) : h('p', { class: 'muted' }, 'none'))
-  if (e.comments.length) {
+  // Restriction comments are already shown in the Restrictions block.
+  const comments = e.comments.filter((c) => !restrictionComments.includes(c))
+  if (comments.length) {
     const list = h('ul', { class: 'compact' })
-    for (const c of e.comments) list.append(h('li', null, c.type ? h('span', { class: 'muted' }, `${c.type}: `) : null, c.text, c.lang ? h('span', { class: 'muted' }, ` [${c.lang}]`) : null))
+    for (const c of comments) list.append(h('li', null, c.type ? h('span', { class: 'muted' }, `${c.type}: `) : null, c.text, c.lang ? h('span', { class: 'muted' }, ` [${c.lang}]`) : null))
     append(el, h('h3', null, 'Comments'), list)
   }
   if (p) append(el, h('h3', null, 'Passability'), h('ul', { class: 'compact' }, ...p.reasons.map((x) => h('li', null, x))), h('p', { class: 'muted' }, `Routing action: ${p.routingAction.replace(/_/g, ' ')}. An analysis hypothesis, not a legal statement.`))
   if (e.warnings.length) append(el, h('h3', null, 'Warnings'), h('ul', { class: 'compact' }, ...e.warnings.map((w) => h('li', null, w))))
+}
+
+/** Which vehicles the record applies to, with the source element of each value. */
+function renderRestrictions(el: HTMLElement, e: RoadEvent, comments: RoadEvent['comments']) {
+  const s = e.vehicleScope
+  if (!s && !comments.length) return
+  append(el, h('h3', null, 'Restrictions'))
+  if (s) {
+    const scopeBadge = s.limited ? badge('Limited to vehicles', 'warning') : reportsFullClosure(e) ? badge('All traffic', 'muted') : null
+    if (scopeBadge) append(el, h('p', null, scopeBadge))
+    const rows: Array<[string, Child]> = scopeRows(s).map((r) => [r.label, [r.value, prov(r.source)]])
+    for (const v of involvedVehicles(s)) rows.push(['Vehicles involved', [v, prov('vehicleCharacteristics')]])
+    if (s.xmlPath) rows.push(['XML path', h('code', { class: 'wrap' }, s.xmlPath)])
+    append(el, dl(rows))
+    // The weight limit for the whole carriageway is already a row above; the table lists what else is there.
+    const tabled = tabledRestrictions(s)
+    if (tabled.length) {
+      const head = h('tr', null, h('th', null, 'Lane'), h('th', { title: WEIGHT_NOTE }, 'Max weight'), h('th', null, 'Min width'))
+      const body = laneRows(tabled).map((r) => h('tr', null, h('td', null, r.lane), h('td', null, r.maxWeight), h('td', null, r.minWidth)))
+      append(
+        el,
+        h('table', { class: 'tags lane-restrictions' }, h('thead', null, head), h('tbody', null, ...body)),
+        h('p', { class: 'muted small' }, 'Weights ', WEIGHT_NOTE, '.', prov('impactExtended/laneRestriction')),
+      )
+    }
+  }
+  if (comments.length)
+    append(el, h('ul', { class: 'compact' }, ...comments.map((c) => h('li', null, h('span', { class: 'muted' }, `${c.type}: `), c.text, c.lang ? h('span', { class: 'muted' }, ` [${c.lang}]`) : null))))
+}
+
+/** Explicit periods listed before the rest is summarised as "n more". */
+const MAX_PERIOD_ROWS = 10
+
+/** When the record is in force: status, overall window, periods, recurring times, exceptions. */
+function renderValidity(el: HTMLElement, e: RoadEvent) {
+  const v = e.validity
+  const activity = isActiveAt(v, Date.now())
+  const win = intervalText(v.from, v.to)
+  const merged = mergedIntervals(v)
+  const recurring = v.periods.filter((p) => p.timesOfDay.length || p.recurrences.length)
+  const rows: Array<[string, Child]> = [
+    ['Status', [validityStatusText(v.status), prov('validityStatus')]],
+    ['Schedule', [badge(SCHEDULE_TEXT[v.schedule], v.schedule === 'scheduled' ? 'warning' : 'muted'), ' ', badge(ACTIVITY_TEXT[activity], ACTIVITY_KIND[activity])]],
+    ['Overall window', v.from || v.to ? h('span', { title: win.title }, win.text) : undefined],
+  ]
+  if (merged.length) {
+    const items = merged.slice(0, MAX_PERIOD_ROWS).map((m) => {
+      const t = intervalText(m.from, m.to)
+      return h('li', { title: t.title }, t.text, m.count > 1 ? h('span', { class: 'muted' }, ` · ${m.count} periods merged`) : null)
+    })
+    if (merged.length > MAX_PERIOD_ROWS) items.push(h('li', { class: 'muted' }, `${merged.length - MAX_PERIOD_ROWS} more`))
+    rows.push(['Periods', h('ul', { class: 'compact' }, ...items)])
+  }
+  if (recurring.length) rows.push(['Recurring', h('ul', { class: 'compact' }, ...recurring.map((p) => h('li', null, periodText(p))))])
+  if (v.exceptions.length) rows.push(['Exceptions', h('ul', { class: 'compact' }, ...v.exceptions.map((p) => h('li', null, exceptionText(p))))])
+  append(el, h('h3', null, 'Validity'), dl(rows))
+  const segments = merged.length ? timelineSegments(v, merged) : undefined
+  if (segments?.length) {
+    const bar = h('div', { class: 'timeline', role: 'img', 'aria-label': `${merged.length} explicit period(s) within the overall window` })
+    for (const seg of segments) bar.append(h('span', { style: `left:${(seg.left * 100).toFixed(3)}%;width:${Math.max(seg.width * 100, 0.3).toFixed(3)}%` }))
+    append(el, bar)
+  }
 }
 
 const SEVERITY_ORDER: Finding['severity'][] = ['error', 'warning', 'info']

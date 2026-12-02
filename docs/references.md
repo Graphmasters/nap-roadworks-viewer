@@ -35,6 +35,10 @@ profiles (RRPs): the minimum set of data elements for each data category.
 - **extendedLaneStatusCoded**, used by several German federal states next to the profile's
   `laneStatusCoded`, has no public documentation; the symbols the viewer knows are listed on the
   [lane-status-viewer encoding page](https://graphmasters.github.io/lane-status-viewer/docs.html)
+- **datex2-xml2json**, a converter from DATEX II XML to JSON and GeoParquet. Its code was considered
+  to understand how the German DATEX II profiles (04-00-00 and 04-03-00) are interpreted, for example
+  the weight limits in `laneRestriction`; no code was copied —
+  <https://github.com/datex2-tools/datex2-xml2json>
 
 ## National Access Points
 

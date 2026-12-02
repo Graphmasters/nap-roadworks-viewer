@@ -16,6 +16,7 @@ import type {
 } from '../model'
 import { linesOf, matchEvent } from '../matching/score'
 import { FULL_CLOSURE_TYPES } from '../records/normalise'
+import { validityOverlap } from '../records/validity'
 
 /** True when the two records' lines cover the same road section (at least half of `a`). */
 function sameSection(a: RoadEvent, b: RoadEvent): boolean {
@@ -41,21 +42,20 @@ const LANE_EVIDENCE_TEXT: Record<LaneEvidence, string> = {
   unknown: 'lane status could not be interpreted',
 }
 
-type Overlap = 'yes' | 'no' | 'unknown'
-
-function overlap(a: RoadEvent, b: RoadEvent): Overlap {
-  if (!a.validFrom || !a.validTo || !b.validFrom || !b.validTo) return 'unknown'
-  const s1 = Date.parse(a.validFrom)
-  const e1 = Date.parse(a.validTo)
-  const s2 = Date.parse(b.validFrom)
-  const e2 = Date.parse(b.validTo)
-  if ([s1, e1, s2, e2].some(Number.isNaN)) return 'unknown'
-  return s1 <= e2 && s2 <= e1 ? 'yes' : 'no'
-}
+/** Whether the validity of two records overlaps (explicit periods are compared, recurring ones are not). */
+const overlap = (a: RoadEvent, b: RoadEvent) => validityOverlap(a.validity, b.validity)
 
 export function reportsFullClosure(e: RoadEvent): boolean {
   return e.managementTypes.some((t) => FULL_CLOSURE_TYPES.has(t))
 }
+
+/** A reported closure that the record limits to some vehicles (a vehicle selector or a carriageway weight limit). */
+export function limitedToVehicles(e: RoadEvent): boolean {
+  return reportsFullClosure(e) && !!e.vehicleScope?.limited
+}
+
+/** True when the record is in force only at certain times (periods, recurring times, exceptions). */
+const scheduled = (e: RoadEvent) => e.validity.schedule === 'scheduled'
 
 export function analysePassability(situations: Situation[], events: RoadEvent[]): PassabilityOutput {
   const byId = new Map<string, RoadEvent>()
@@ -160,18 +160,32 @@ function classifyRecord(
     const kinds = new Set(evidenceSet.map((e) => e.evidence))
     reasons.push(`Reports ${r.managementTypes.filter((t) => FULL_CLOSURE_TYPES.has(t)).join(', ')}.`)
 
+    // A closure limited to some vehicles does not contradict open lanes: they stay open for the others.
+    if (limitedToVehicles(r)) {
+      const ev: LaneEvidence = kinds.has('closure') ? 'closure' : evidenceSet[0]?.evidence ?? 'absent'
+      reasons.push(`The closure is limited to some vehicles (${r.vehicleScope!.summary.join('; ')}).`)
+      reasons.push('Lane status is not compared with the closure: lanes can stay open for other vehicles.')
+      return scheduled(r)
+        ? finish(r, 'conditional', true, ev, 'manual_review', reasons)
+        : finish(r, 'restricted', true, ev, 'block_for_vehicles', reasons)
+    }
+
+    // Open, partly open or stopping-ban lanes of a cause record that does not overlap in time with the
+    // closure say nothing about it, for DQ-RW-001 as well as DQ-RW-002. The closure's own lane status
+    // always counts, and so does a cause that closes all lanes or whose lane codes cannot be read.
+    const timely = evidenceSet.filter((e) => e.c === r || e.evidence === 'closure' || e.evidence === 'unknown' || overlap(r, e.c) !== 'no')
+    const timelyKinds = new Set(timely.map((e) => e.evidence))
+
     // DQ-RW-001: the claim is not corroborated; linked lanes only carry stopping/parking bans.
-    if (kinds.has('parking_stopping_only') && !kinds.has('closure') && !kinds.has('partial')) {
-      const linked = evidenceSet.filter((e) => e.evidence === 'parking_stopping_only')
+    if (timelyKinds.has('parking_stopping_only') && !timelyKinds.has('closure') && !timelyKinds.has('partial')) {
+      const linked = timely.filter((e) => e.evidence === 'parking_stopping_only')
       const timing = linked.map((e) => (e.c === r ? 'yes' : overlap(r, e.c)))
-      if (timing.every((t) => t === 'no')) {
-        reasons.push('Linked stopping/parking restriction does not overlap in time with the closure.')
-        return finish(r, 'closed', reportedClosure, 'absent', hasPeriodsOrBlock(r), reasons)
-      }
       const independent = recs.filter(
         (o) =>
           o !== r &&
           !r.causeRecordIds.includes(o.id) &&
+          // A closure limited to some vehicles does not corroborate a closure for all traffic.
+          !limitedToVehicles(o) &&
           overlap(r, o) !== 'no' &&
           sameSection(r, o) &&
           (laneEvidenceOf(o.laneCodes).evidence === 'closure' || (reportsFullClosure(o) && o.causeRecordIds.some((id) => laneEvidenceOf(byId.get(id)?.laneCodes ?? []).evidence === 'closure'))),
@@ -181,7 +195,7 @@ function classifyRecord(
         'The closure record and its cause are assumed to describe the same road section and direction.',
         'Other records count as independent closure evidence only if their line covers the same section (30 m buffer) at an overlapping time.',
       ]
-      if (timing.includes('unknown')) assumptions.push('The validity periods could not be compared; they are assumed to overlap.')
+      if (timing.includes('unknown')) assumptions.push('The validity periods could not be compared (a time is missing, recurring times are used, or exceptions apply); they are assumed to overlap.')
       const f: PassabilityFinding = {
         ruleId: 'DQ-RW-001',
         situationId: sit.id,
@@ -216,21 +230,24 @@ function classifyRecord(
       return finish(r, 'conflicting', true, 'parking_stopping_only', 'manual_review', reasons)
     }
 
-    if (kinds.has('partial') && !kinds.has('closure')) {
-      const sides = evidenceSet.filter((e) => e.evidence === 'partial').every((e) => e.summary && oneSideFullyClosed(e.summary))
+    // DQ-RW-002: the lane status leaves lanes open although a full closure is reported.
+    if (!timelyKinds.has('closure') && (timelyKinds.has('partial') || timelyKinds.has('open'))) {
+      const partial = timelyKinds.has('partial')
+      const sides = partial && timely.filter((e) => e.evidence === 'partial').every((e) => e.summary && oneSideFullyClosed(e.summary))
       if (sides) {
         reasons.push('Lane status closes every lane of one direction: read as a one-direction closure.')
-        return finish(r, r.hasPeriods ? 'conditional' : 'closed', true, 'partial', hasPeriodsOrBlock(r), reasons)
+        return finish(r, scheduled(r) ? 'conditional' : 'closed', true, 'partial', blockUnlessScheduled(r), reasons)
       }
+      const laneEvidence: LaneEvidence = partial ? 'partial' : 'open'
       out.push({
         ruleId: 'DQ-RW-002',
         situationId: sit.id,
-        recordIds: [r.id, ...evidenceSet.filter((e) => e.c !== r).map((e) => e.c.id)],
+        recordIds: [r.id, ...timely.filter((e) => e.c !== r).map((e) => e.c.id)],
         classification: 'conflicting',
         reportedClosure: true,
-        laneEvidence: 'partial',
+        laneEvidence,
         severity: 'warning',
-        evidence: evidenceSet.map((e) => ({
+        evidence: timely.map((e) => ({
           recordId: e.c.id,
           xmlPath: e.c.xmlPath,
           rawValue: e.code,
@@ -238,27 +255,31 @@ function classifyRecord(
         })),
         routingAction: 'manual_review',
         assumptions: ['The closure and the lane status are assumed to describe the same section and time.'],
-        message: 'Full closure reported, but the linked lane status keeps lanes in both directions open.',
+        message: partial
+          ? 'Full closure reported, but the linked lane status keeps lanes in both directions open.'
+          : 'Full closure reported, but the linked lane status keeps all lanes open.',
       })
-      reasons.push('Lane status leaves lanes open in both directions (DQ-RW-002).')
-      return finish(r, 'conflicting', true, 'partial', 'manual_review', reasons)
+      reasons.push(partial ? 'Lane status leaves lanes open in both directions (DQ-RW-002).' : 'Lane status keeps all lanes open (DQ-RW-002).')
+      return finish(r, 'conflicting', true, laneEvidence, 'manual_review', reasons)
     }
 
-    const ev: LaneEvidence = kinds.has('closure') ? 'closure' : evidenceSet[0]?.evidence ?? 'absent'
+    const ev: LaneEvidence = timelyKinds.has('closure') ? 'closure' : timely[0]?.evidence ?? 'absent'
     if (ev === 'closure') reasons.push('Lane status confirms that all lanes are closed.')
+    else if (ev === 'unknown') reasons.push('Lane status could not be interpreted, so it does not corroborate the closure claim.')
+    else if (timely.length < evidenceSet.length) reasons.push('Linked lane status does not overlap in time with the closure.')
     else reasons.push('No lane status available to corroborate the closure claim.')
-    return finish(r, r.hasPeriods ? 'conditional' : 'closed', true, ev, hasPeriodsOrBlock(r), reasons)
+    return finish(r, scheduled(r) ? 'conditional' : 'closed', true, ev, blockUnlessScheduled(r), reasons)
   }
 
   // No explicit closure claim: classify by lane evidence.
   const ev = own.evidence !== 'absent' ? own.evidence : 'absent'
   if (ev === 'closure') {
     reasons.push('All driving lanes are closed according to the lane status (inferred, no explicit closure).')
-    return finish(r, r.hasPeriods ? 'conditional' : 'closed', false, ev, 'manual_review', reasons)
+    return finish(r, scheduled(r) ? 'conditional' : 'closed', false, ev, 'manual_review', reasons)
   }
   if (ev === 'partial' || r.type === 'partialClosure') {
     reasons.push(ev === 'partial' ? 'Some lanes closed.' : `Management type ${r.managementTypes.join(', ')}.`)
-    return finish(r, r.hasPeriods ? 'conditional' : 'restricted', false, ev, 'do_not_block', reasons)
+    return finish(r, scheduled(r) ? 'conditional' : 'restricted', false, ev, 'do_not_block', reasons)
   }
   if (ev === 'parking_stopping_only') {
     reasons.push('Only stopping/parking restrictions. A stopping ban is not a driving ban.')
@@ -272,8 +293,8 @@ function classifyRecord(
   return finish(r, 'unknown', false, ev, 'do_not_block', reasons)
 }
 
-function hasPeriodsOrBlock(r: RoadEvent): RecordPassability['routingAction'] {
-  return r.hasPeriods ? 'manual_review' : 'block'
+function blockUnlessScheduled(r: RoadEvent): RecordPassability['routingAction'] {
+  return scheduled(r) ? 'manual_review' : 'block'
 }
 
 function describeCounts(s: LaneCodeSummary | undefined): string {
@@ -292,7 +313,7 @@ function finish(
   reasons: string[],
 ): RecordPassability {
   if (classification === 'conditional') reasons.push('Validity uses restricted periods: applies only at certain times.')
-  return { recordId: r.id, classification, reportedClosure, laneEvidence, routingAction, reasons }
+  return { recordId: r.id, classification, reportedClosure, laneEvidence, routingAction, ...(r.vehicleScope ? { vehicleScope: r.vehicleScope } : {}), reasons }
 }
 
 export function passabilityToFinding(p: PassabilityFinding): Finding {

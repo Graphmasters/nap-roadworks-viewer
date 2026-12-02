@@ -6,7 +6,8 @@
 //
 // Schema validity is checked by hand, not here (the schemas are not part of the repository):
 // lane-closure-v2.xml against the MDM roadworks profile 04-00-00 XSD, extended-lane-status-v2.xml
-// against it without its extendedLaneStatusCoded elements, locations-v3.xml against the
+// against it without its extendedLaneStatusCoded elements, vehicle-restricted-closure-v2.xml
+// against the MDM roadworks profile 04-00-00 XSD, locations-v3.xml against the
 // DATEX II v3.5 schemas (DATEXII_3_D2Payload.xsd).
 
 import { readdirSync, readFileSync } from 'node:fs'
@@ -60,6 +61,22 @@ describe('docs/examples', () => {
     // A line drawn from a LinearElementByPoints is not an RTTI polyline.
     const lin = r.findings.filter((f) => f.ruleId === 'RTTI-LIN-01').flatMap((f) => f.recordIds ?? [])
     expect(lin).toEqual(['EX-4-POINTS'])
+  })
+
+  it('vehicle-restricted-closure-v2.xml: a closure for vehicles over a weight limit is restricted, not closed', async () => {
+    const r = await load('vehicle-restricted-closure-v2.xml')
+    expect(r.profileId).toBe('de-mdm-roadworks-04-00-00')
+    const e = event(r, 'EX-5-C')
+    // The record type stays what the publisher claims.
+    expect(e.type).toBe('fullClosure')
+    // Two validPeriod entries that follow each other are no schedule.
+    expect(e.validity.periods).toHaveLength(2)
+    expect(e.validity.schedule).toBe('continuous')
+    const p = r.recordPassability['EX-5-C']!
+    expect(p).toMatchObject({ classification: 'restricted', routingAction: 'block_for_vehicles', laneEvidence: 'open' })
+    expect(p.vehicleScope).toMatchObject({ limited: true, carriagewayMaxWeight: 12000 })
+    // Lanes stay open for other vehicles: no contradiction.
+    expect(r.passability.filter((f) => f.ruleId.startsWith('DQ-RW-'))).toHaveLength(0)
   })
 
   it('every example quoted in the docs matches whole lines of its file', () => {

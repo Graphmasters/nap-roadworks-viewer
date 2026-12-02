@@ -31,7 +31,7 @@ function ms(s: string | undefined): number {
 /** Earliest creation (or first supplier version) and earliest start over the records. */
 function leadTimeH(records: RoadEvent[]): number | undefined {
   const created = records.map((e) => ms(e.createdAt ?? e.firstSupplierVersionTime)).filter((v) => !Number.isNaN(v))
-  const start = records.map((e) => ms(e.validFrom)).filter((v) => !Number.isNaN(v))
+  const start = records.map((e) => ms(e.validity.from)).filter((v) => !Number.isNaN(v))
   if (!created.length || !start.length) return undefined
   return (Math.min(...start) - Math.min(...created)) / 3_600_000
 }

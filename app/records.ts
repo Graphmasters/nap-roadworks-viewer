@@ -1,15 +1,19 @@
 // Left panel, "Records" section: filters and a virtualised list (feeds can have 60 000+ records).
 
-import { LANE_CATEGORIES, laneCategoriesOf, type AnalysisResult, type LaneCategory, type Passability, type RestrictionType, type RoadEvent } from '../src/index'
+import { isActiveAt, LANE_CATEGORIES, laneCategoriesOf, type AnalysisResult, type LaneCategory, type Passability, type RestrictionType, type RoadEvent, type ValidityInfo } from '../src/index'
 import { clear, h } from './dom'
 import { laneCategoryIcon } from './lane-icons'
 import { TYPE_COLORS } from './map'
+import { scopeTooltip } from './restrictions'
 
 export interface RecordFilter {
   types: Set<RestrictionType>
   passability: Passability | 'any'
   location: 'any' | 'drawn' | 'not-drawn' | 'openlr'
   activeNow: boolean
+  /** `limited`: limited to some vehicles; `all-traffic`: every record that is not limited (`vehicleScope` missing or `limited` false). */
+  vehicles: 'any' | 'limited' | 'all-traffic'
+  schedule: 'any' | ValidityInfo['schedule']
   text: string
   /** Lane configurations; a record matches when it has any of them. Empty = no lane filter. */
   lanes: Set<LaneCategory>
@@ -33,18 +37,28 @@ export const PASS_LABEL: Record<Passability, string> = {
 
 const ROW = 46
 
+/** Per-event flags, computed once per result so filtering and painting allocate nothing per row. */
+const LIMITED = 1
+const SCHEDULED = 2
+
 export class RecordList {
   readonly filter: RecordFilter = {
     types: new Set(['fullClosure', 'partialClosure', 'roadworks', 'unknown']),
     passability: 'any',
     location: 'any',
     activeNow: false,
+    vehicles: 'any',
+    schedule: 'any',
     text: '',
     lanes: new Set(),
   }
   private result: AnalysisResult | null = null
   /** Lane categories per event index. */
   private laneCats: LaneCategory[][] = []
+  /** LIMITED | SCHEDULED per event index. */
+  private flags = new Uint8Array(0)
+  /** Tooltip of the `vehicles` tag per event index. */
+  private scopeTips: Array<string | undefined> = []
   private visible: number[] = []
   private selected: number | null = null
   private viewport: HTMLElement
@@ -72,6 +86,12 @@ export class RecordList {
     this.result = r
     this.selected = null
     this.laneCats = r ? r.events.map((e) => laneCategoriesOf(e.laneCodes)) : []
+    const events = r?.events ?? []
+    this.flags = new Uint8Array(events.length)
+    this.scopeTips = events.map((e, i) => {
+      this.flags[i] = (e.vehicleScope?.limited ? LIMITED : 0) | (e.validity.schedule === 'scheduled' ? SCHEDULED : 0)
+      return e.vehicleScope?.limited ? scopeTooltip(e.vehicleScope) : undefined
+    })
     this.filter.lanes.clear()
     this.renderControls()
     this.apply()
@@ -110,7 +130,37 @@ export class RecordList {
       this.filter.location = loc.value as RecordFilter['location']
       this.apply()
     })
-    const active = h('input', { type: 'checkbox' })
+    let limited = 0
+    let scheduled = 0
+    for (const f of this.flags) {
+      if (f & LIMITED) limited++
+      if (f & SCHEDULED) scheduled++
+    }
+    const total = this.flags.length
+    const n = (x: number) => x.toLocaleString('en')
+    const veh = h('select', { 'aria-label': 'Vehicle restriction' })
+    for (const [value, label] of [
+      ['any', 'any vehicles'],
+      ['limited', `limited to vehicles (${n(limited)})`],
+      ['all-traffic', `all traffic (${n(total - limited)})`],
+    ])
+      veh.append(h('option', { value, selected: this.filter.vehicles === value }, label))
+    veh.addEventListener('change', () => {
+      this.filter.vehicles = veh.value as RecordFilter['vehicles']
+      this.apply()
+    })
+    const sched = h('select', { 'aria-label': 'Validity' })
+    for (const [value, label] of [
+      ['any', 'any validity'],
+      ['continuous', `continuous (${n(total - scheduled)})`],
+      ['scheduled', `scheduled (${n(scheduled)})`],
+    ])
+      sched.append(h('option', { value, selected: this.filter.schedule === value }, label))
+    sched.addEventListener('change', () => {
+      this.filter.schedule = sched.value as RecordFilter['schedule']
+      this.apply()
+    })
+    const active = h('input', { type: 'checkbox', checked: this.filter.activeNow })
     active.addEventListener('change', () => {
       this.filter.activeNow = active.checked
       this.apply()
@@ -124,7 +174,7 @@ export class RecordList {
         this.apply()
       }, 200)
     })
-    this.controls.append(chips, h('div', { class: 'row' }, pass, loc, h('label', { class: 'chip' }, active, 'active now')), this.laneControls() ?? '', search)
+    this.controls.append(chips, h('div', { class: 'row' }, pass, loc, veh, sched, h('label', { class: 'chip', title: 'Hides records that are not in force now. Records whose schedule cannot be evaluated stay visible.' }, active, 'active now')), this.laneControls() ?? '', search)
   }
 
   /** Lane-configuration chips, only when the feed has lane status codes. */
@@ -163,11 +213,11 @@ export class RecordList {
     if (f.location === 'drawn' && !e.geometry) return false
     if (f.location === 'not-drawn' && e.geometry) return false
     if (f.location === 'openlr' && !e.openlr.length) return false
-    if (f.activeNow) {
-      const from = e.validFrom ? Date.parse(e.validFrom) : -Infinity
-      const to = e.validTo ? Date.parse(e.validTo) : Infinity
-      if (!(from <= now && now <= to)) return false
-    }
+    const flags = this.flags[i]!
+    if (f.vehicles !== 'any' && !!(flags & LIMITED) !== (f.vehicles === 'limited')) return false
+    if (f.schedule !== 'any' && !!(flags & SCHEDULED) !== (f.schedule === 'scheduled')) return false
+    // 'unknown' stays visible: a schedule the viewer cannot evaluate is not evidence of inactivity.
+    if (f.activeNow && isActiveAt(e.validity, now) === 'no') return false
     if (f.text) {
       const hay = `${e.id} ${e.situationId} ${e.roadNumber ?? ''} ${e.roadName ?? ''} ${e.description ?? ''} ${e.recordType ?? ''} ${e.managementTypes.join(' ')}`.toLowerCase()
       if (!hay.includes(f.text)) return false
@@ -223,11 +273,18 @@ export class RecordList {
       const e = r.events[i]!
       const p = r.recordPassability[e.id]
       const title = [e.roadNumber, e.description ?? e.recordType].filter(Boolean).join(' · ') || e.id
+      const flags = this.flags[i]!
       const row = h(
         'div',
         { class: `rec${i === this.selected ? ' selected' : ''}`, role: 'option', 'aria-selected': i === this.selected ? 'true' : 'false', title: e.id },
         h('span', { class: 'swatch', style: `background:${TYPE_COLORS[e.type]}` }),
-        h('span', { class: 'rec-main' }, h('span', { class: 'rec-title' }, title), h('span', { class: 'rec-sub' }, `${e.id}${e.geometry ? '' : ' · not drawable'}`)),
+        h('span', { class: 'rec-main' }, h('span', { class: 'rec-title' }, title), h(
+            'span',
+            { class: 'rec-sub' },
+            flags & LIMITED ? h('span', { class: 'tag', title: this.scopeTips[i] }, 'vehicles') : null,
+            flags & SCHEDULED ? h('span', { class: 'tag', title: 'In force only at certain times' }, 'schedule') : null,
+            `${e.id}${e.geometry ? '' : ' · not drawable'}`,
+          )),
         p ? h('span', { class: `pass ${p.classification}` }, PASS_LABEL[p.classification]) : null,
       )
       row.addEventListener('click', () => this.onSelect(i))

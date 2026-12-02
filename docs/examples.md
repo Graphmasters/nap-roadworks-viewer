@@ -10,6 +10,7 @@ classification, routing action, how each line is drawn and the findings named.
 |---|---|---|---|
 | [lane-closure-v2.xml](examples/lane-closure-v2.xml) | v2 | A lane closure in the German roadworks profile | valid against the MDM roadworks profile 04-00-00 |
 | [extended-lane-status-v2.xml](examples/extended-lane-status-v2.xml) | v2 | Cycle-path works and a closure that contradicts its cause, with `extendedLaneStatusCoded` | valid without its `extendedLaneStatusCoded` elements, which the profile does not define |
+| [vehicle-restricted-closure-v2.xml](examples/vehicle-restricted-closure-v2.xml) | v2 | A closure for vehicles over a weight limit, with two validity periods that follow each other | valid against the MDM roadworks profile 04-00-00 |
 | [locations-v3.xml](examples/locations-v3.xml) | v3 | Three ways to locate a record: `gmlLineString`, `LinearElementByPoints`, OpenLR | valid against the DATEX II v3.5 schemas |
 
 The coordinates are invented, so the lines do not follow real roads, and road matching against
@@ -131,3 +132,5 @@ the 60 m offsets at each end, and marks it *approximate* (`LOC-002`). See [OpenL
   [Lanes](matching-lanes.md#lanes).
 - A closure whose cause only prohibits stopping (`DQ-RW-001`):
   [Passability and contradictions](passability.md#dq-rw-001-closure-that-contradicts-its-cause).
+- A closure for vehicles over a weight limit, and validity periods that are no schedule:
+  [Closures for some vehicles](passability.md#closures-for-some-vehicles).

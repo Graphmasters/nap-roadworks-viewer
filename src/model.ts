@@ -132,6 +132,101 @@ export interface LaneDetail {
   residualRoadWidth?: number
 }
 
+/** A time of day as written in the feed, e.g. `22:00:00` or `22:00:00+01:00`. */
+export interface TimeOfDayRange {
+  from: string
+  to: string
+}
+
+/** One `day / week / month` recurrence (`recurringDayWeekMonthPeriod`). An empty list means "every". */
+export interface Recurrence {
+  /** `monday` … `sunday`. */
+  days: string[]
+  /** `firstWeekOfMonth` … `fifthWeekOfMonth`. */
+  weeks: string[]
+  /** `january` … `december`. */
+  months: string[]
+  /**
+   * Local names of restricting elements the viewer reads but does not evaluate, for example
+   * `recurringSpecialDay` or the DATEX II v3 `applicableInstanceOfDayWithinMonth`. A period with such an
+   * element counts as scheduled, and `isActiveAt` answers `unknown` when only these could decide.
+   */
+  unresolved?: string[]
+}
+
+/** A `validPeriod` or `exceptionPeriod`. Recurrences narrow the interval; without any, the whole interval counts. */
+export interface ValidityPeriod {
+  /** `startOfPeriod` and `endOfPeriod` as written. */
+  from?: string
+  to?: string
+  name?: string
+  /** `recurringTimePeriodOfDay` entries (alternatives). */
+  timesOfDay: TimeOfDayRange[]
+  /** `recurringDayWeekMonthPeriod` entries (alternatives). Empty elements are dropped. */
+  recurrences: Recurrence[]
+}
+
+/** The validity of a record: overall window, status and periods. */
+export interface ValidityInfo {
+  /** `validityStatus`, e.g. `definedByValidityTimeSpec`, `active`, `suspended`. */
+  status?: string
+  /** `overallStartTime` and `overallEndTime` as written. */
+  from?: string
+  to?: string
+  periods: ValidityPeriod[]
+  exceptions: ValidityPeriod[]
+  /** Any period element is present, even one that restricts nothing (RTTI schedule capability). */
+  declaresPeriods: boolean
+  /** `continuous`: in force without a break from `from` to `to`. `scheduled`: only at certain times. */
+  schedule: 'continuous' | 'scheduled'
+}
+
+/** An element of a `VehicleCharacteristics` that is a criterion, e.g. gross weight greater than 12. */
+export interface VehicleCriterion {
+  /** Element name of the value, e.g. `grossVehicleWeight`, `vehicleHeight`, `fuelType`. */
+  name: string
+  /** `comparisonOperator`, e.g. `greaterThan`, when given. */
+  operator?: string
+  value: string
+  /** `typeOfWeight` of a weight criterion (DATEX II v3): `actual` or `maximumPermitted`, when given. */
+  typeOfWeight?: string
+}
+
+/** A `laneRestriction` that carries a weight or a width (German roadworks profile, `impactExtended`). */
+export interface LaneRestrictionInfo {
+  /** `LaneEnum` value, e.g. `lane1` or `allLanesCompleteCarriageway`. */
+  lane: string
+  /** `maxVehicleWeight` as published (the profile says tonnes, some feeds publish kilograms). */
+  maxVehicleWeight?: number
+  /** `minLaneWidth` in metres. */
+  minLaneWidth?: number
+}
+
+/** Which vehicles a record applies to or is limited to. */
+export interface VehicleScope {
+  /**
+   * True when the record is limited to some vehicles: it has a `forVehiclesWithCharacteristicsOf`
+   * selector with content, or it reports a closure and has a weight limit for the whole carriageway
+   * (`allLanesCompleteCarriageway`). A selector whose content the viewer does not read still counts.
+   */
+  limited: boolean
+  /** True when a selector has content the viewer does not read (v3 `emissions`, other elements). It still limits the record. */
+  uninterpreted?: boolean
+  /** Elements the scope was read from. `vehicleCharacteristics` (vehicles involved) never limits a record. */
+  sources: Array<'forVehiclesWithCharacteristicsOf' | 'vehicleCharacteristics' | 'laneRestriction' | 'residualHeight'>
+  vehicleTypes: string[]
+  loadTypes: string[]
+  criteria: VehicleCriterion[]
+  laneRestrictions: LaneRestrictionInfo[]
+  /** Weight limit for the whole carriageway, as published. */
+  carriagewayMaxWeight?: number
+  /** `residualHeight` (metres): the largest height that can pass. A clearance, not a closure scope. */
+  residualHeight?: number
+  /** One line per selector or limit, for lists and tooltips. */
+  summary: string[]
+  xmlPath?: string
+}
+
 export interface SourceSpan {
   /** Character offsets in the decoded document. */
   start: number
@@ -157,11 +252,7 @@ export interface RoadEvent {
   causeRecordIds: string[]
   description?: string
   comments: Array<{ type?: string; lang?: string; text: string }>
-  validFrom?: string
-  validTo?: string
-  validityStatus?: string
-  /** True when the validity uses recurring or restricted periods (e.g. by hour). */
-  hasPeriods: boolean
+  validity: ValidityInfo
   geometry?: Geometry
   geometryConfidence: GeometryConfidence
   /** Explanation of where the geometry came from or why there is none. */
@@ -199,8 +290,8 @@ export interface RoadEvent {
   speedManagementTypes: string[]
   temporarySpeedLimit?: number
   generalNetworkManagementTypes: string[]
-  /** Vehicle characteristics the record is restricted to, as `name=value` strings. */
-  vehicleCharacteristics: string[]
+  /** The vehicles the record applies to or is limited to, when it says so. */
+  vehicleScope?: VehicleScope
   /** Raw `directionRelativeOnLinearSection` (relative to the linear element, not to a polyline). */
   directionRelative?: string
   /** Raw `directionBoundOnLinearSection` (compass or ring direction). */
@@ -241,6 +332,12 @@ export type Passability = 'passable' | 'restricted' | 'closed' | 'conditional' |
 
 export type LaneEvidence = 'closure' | 'partial' | 'parking_stopping_only' | 'open' | 'absent' | 'unknown'
 
+/**
+ * What a router should do with a record. `block_for_vehicles`: the road is closed only for the
+ * vehicles in the record's `vehicleScope`, so block it for matching vehicles and keep it open for others.
+ */
+export type RoutingAction = 'block' | 'do_not_block' | 'manual_review' | 'block_for_vehicles'
+
 export interface PassabilityFinding {
   ruleId: string
   situationId: string
@@ -250,7 +347,7 @@ export interface PassabilityFinding {
   laneEvidence: LaneEvidence
   severity: Severity
   evidence: Array<{ recordId: string; xmlPath?: string; rawValue?: string; interpretation: string }>
-  routingAction: 'block' | 'do_not_block' | 'manual_review'
+  routingAction: RoutingAction
   assumptions: string[]
   message: string
 }
@@ -261,7 +358,9 @@ export interface RecordPassability {
   /** Whether this record itself claims a full closure. */
   reportedClosure: boolean
   laneEvidence: LaneEvidence
-  routingAction: 'block' | 'do_not_block' | 'manual_review'
+  routingAction: RoutingAction
+  /** The vehicles the record is limited to, when it says so (always set with `block_for_vehicles`). */
+  vehicleScope?: VehicleScope
   reasons: string[]
 }
 

@@ -81,9 +81,9 @@ export function recordChecks(events: RoadEvent[], meta: FeedMeta, duplicateIds: 
       })
     else seen.set(e.id, e.situationId)
 
-    const from = e.validFrom ? Date.parse(e.validFrom) : NaN
-    const to = e.validTo ? Date.parse(e.validTo) : NaN
-    if (!e.validFrom && e.validityStatus === 'definedByValidityTimeSpec')
+    const from = e.validity.from ? Date.parse(e.validity.from) : NaN
+    const to = e.validity.to ? Date.parse(e.validity.to) : NaN
+    if (!e.validity.from && e.validity.status === 'definedByValidityTimeSpec')
       out.push({
         ruleId: 'SEM-004',
         severity: 'warning',
@@ -102,7 +102,7 @@ export function recordChecks(events: RoadEvent[], meta: FeedMeta, duplicateIds: 
         situationId: e.situationId,
         recordIds: [e.id],
         xmlPath: e.xmlPath,
-        rawValue: `${e.validFrom} – ${e.validTo}`,
+        rawValue: `${e.validity.from} – ${e.validity.to}`,
       })
     else if (!Number.isNaN(to) && !Number.isNaN(pubTime) && to < pubTime)
       out.push({
@@ -114,7 +114,7 @@ export function recordChecks(events: RoadEvent[], meta: FeedMeta, duplicateIds: 
         situationId: e.situationId,
         recordIds: [e.id],
         xmlPath: e.xmlPath,
-        rawValue: e.validTo,
+        rawValue: e.validity.to,
       })
 
     if (e.geometryConfidence === 'none')

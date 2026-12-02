@@ -436,3 +436,90 @@ export const V2_LOCATION_KINDS = v2Doc(
     ),
   ),
 )
+
+// ------------------------------------------------------------------------------------------------
+// Vehicle restrictions and validity periods. Synthetic: they copy the element structure of the
+// German roadworks profiles (`impactExtended/laneRestriction`, `residualHeight`) and of the DATEX II
+// v2/v3 vehicle selectors, with invented ids, places and values.
+
+/** A third line, far from LINE_A and LINE_B, so new situations do not corroborate old ones. */
+export const LINE_C = '53.700000 10.200000 53.701000 10.202000 53.702000 10.204000'
+
+/** A v2 `validPeriod` (or, with `tag`, an `exceptionPeriod`) with optional bounds and recurring content. */
+export function v2Period(from?: string, to?: string, inner = '', tag = 'validPeriod'): string {
+  return `<${tag}>${from ? `<startOfPeriod>${from}</startOfPeriod>` : ''}${to ? `<endOfPeriod>${to}</endOfPeriod>` : ''}${inner}</${tag}>`
+}
+
+/** A recurring time of day (`TimePeriodByHour`), written as given (with or without an offset). */
+export const v2Hours = (from: string, to: string) =>
+  `<recurringTimePeriodOfDay xsi:type="TimePeriodByHour"><startTimeOfPeriod>${from}</startTimeOfPeriod><endTimeOfPeriod>${to}</endTimeOfPeriod></recurringTimePeriodOfDay>`
+
+/** A `laneRestriction` of the German roadworks profiles; leave out weight and width for an empty entry. */
+export function v2LaneRestriction(lane: string, maxVehicleWeight?: string, minLaneWidth?: string): string {
+  return `<laneRestriction><lane>${lane}</lane>${maxVehicleWeight ? `<maxVehicleWeight>${maxVehicleWeight}</maxVehicleWeight>` : ''}${minLaneWidth ? `<minLaneWidth>${minLaneWidth}</minLaneWidth>` : ''}</laneRestriction>`
+}
+
+/** A v2 `impact` with an optional `laneStatusCoded` and further `impactExtended` content. */
+export function v2Impact(laneStatus: string | undefined, extended = ''): string {
+  return `
+        <impact><numberOfLanesRestricted>1</numberOfLanesRestricted><originalNumberOfLanes>2</originalNumberOfLanes>
+          <impactExtension><impactExtended>${laneStatus ? `<laneStatusCoded>${laneStatus}</laneStatusCoded>` : ''}${extended}</impactExtended></impactExtension>
+        </impact>`
+}
+
+export interface V2RecOptions {
+  type?: string
+  from?: string
+  to?: string
+  /** `validPeriod` / `exceptionPeriod` elements inside `validityTimeSpecification`. */
+  periods?: string
+  status?: string
+  impact?: string
+  /** Id of a cause record (`managedCause`). */
+  cause?: string
+  /** Elements after the location (compliance, vehicle selector, management type, …). */
+  after?: string
+}
+
+/** A v2 situation record with a polyline and freely chosen validity, impact, cause and tail. */
+export function v2Rec(id: string, posList: string, o: V2RecOptions = {}): string {
+  const { type = 'MaintenanceWorks', from = '2026-06-10T00:00:00+02:00', to = '2026-06-20T00:00:00+02:00', status = 'definedByValidityTimeSpec' } = o
+  return `
+      <situationRecord id="${id}" version="1" xsi:type="${type}">
+        <situationRecordCreationTime>2026-04-01T00:00:00+02:00</situationRecordCreationTime>
+        <validity><validityStatus>${status}</validityStatus>
+          <validityTimeSpecification><overallStartTime>${from}</overallStartTime>${to ? `<overallEndTime>${to}</overallEndTime>` : ''}${o.periods ?? ''}</validityTimeSpecification>
+        </validity>${o.impact ?? ''}${o.cause ? `
+        <cause xsi:type="ManagedCause"><managedCause id="${o.cause}" targetClass="SituationRecord" version="1"/></cause>` : ''}
+        <groupOfLocations xsi:type="Linear">
+          <linearExtension><linearExtended><gmlLineString><posList>${posList}</posList></gmlLineString></linearExtended></linearExtension>
+        </groupOfLocations>${o.after ?? ''}
+      </situationRecord>`
+}
+
+/** A v2 `roadClosed` record; `vehicles` goes between the compliance option and the management type. */
+export function v2ClosureRec(id: string, posList: string, o: V2RecOptions & { vehicles?: string } = {}): string {
+  return v2Rec(id, posList, {
+    ...o,
+    type: 'RoadOrCarriagewayOrLaneManagement',
+    after: `
+        <complianceOption>mandatory</complianceOption>${o.vehicles ?? ''}
+        <roadOrCarriagewayOrLaneManagementType>roadClosed</roadOrCarriagewayOrLaneManagementType>`,
+  })
+}
+
+/**
+ * Closure for heavy vehicles, invented: `roadClosed`, plain open lanes, and a weight limit
+ * for the whole carriageway (published as 12000.0 next to a text like "over 12 t"). The lane entries
+ * without a weight or width carry nothing and must be ignored.
+ */
+export const CARRIAGEWAY_WEIGHT_IMPACT = v2Impact(
+  'uu2oo',
+  v2LaneRestriction('allLanesCompleteCarriageway', '12000.0') + v2LaneRestriction('lane1') + v2LaneRestriction('lane2'),
+)
+
+export const V2_WEIGHT_CLOSURE = v2Doc(v2Situation('W-1', v2ClosureRec('W-1-C', LINE_C, { impact: CARRIAGEWAY_WEIGHT_IMPACT })))
+
+/** A v2 vehicle selector for lorries over 12 (gross weight). */
+export const V2_LORRY_OVER_12 = `
+        <forVehiclesWithCharacteristicsOf><vehicleType>lorry</vehicleType><grossWeightCharacteristic><comparisonOperator>greaterThan</comparisonOperator><grossVehicleWeight>12</grossVehicleWeight></grossWeightCharacteristic></forVehiclesWithCharacteristicsOf>`

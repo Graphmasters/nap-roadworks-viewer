@@ -66,6 +66,57 @@ merged feature is kept and marked as such.
 OSM lane tags describe the usual layout and DATEX II a temporary one. A difference is a hint, not an
 error. The direction mapping between DATEX II and OSM is not verified.
 
+## Vehicles and validity
+
+- **Weights as published.** The German roadworks profiles define `maxVehicleWeight` in tonnes, but
+  some feeds publish kilograms (`12000.0` next to a text that says 12 t). The viewer shows the number
+  as published and assumes no unit.
+- **Closure plus weight limit is an inference.** A closure together with a weight limit for the whole
+  carriageway (`laneRestriction` with `allLanesCompleteCarriageway`) is read as "closed for vehicles
+  above the limit". The profile schema documents no such combination; the reading comes from
+  published feeds that pair the two with a text like "closed for vehicles over 12 t".
+- **Not every limit limits a closure.** A weight limit for a single lane, the residual height (the
+  largest height that can pass) and the vehicles involved in an incident are shown, but do not turn
+  a closure into a [closure for some vehicles](passability.md#closures-for-some-vehicles).
+- **Closure plus weight limit needs a closure.** The weight limit for the whole carriageway limits
+  only a record that reports a closure. Several such limits on one record: the smallest counts.
+- **Unread selectors still limit.** A `forVehiclesWithCharacteristicsOf` with content the viewer
+  does not read (for example DATEX II v3 `emissions`, or only extensions) still limits the record.
+  Its summary line ends with "criteria not interpreted", and the inspector shows the row "Vehicle
+  criteria: not interpreted".
+- **Recurring times are not compared.** `DQ-RW-001`, and the test whether a cause's open lanes count
+  for `DQ-RW-002`, compare the overall windows and the explicit periods of two records. Recurring
+  times of day, recurring days, weeks or months, special days and exception periods are not
+  compared; the times are assumed to overlap.
+- **Passability has no clock.** The classification does not depend on the current time. Only the
+  **active now** filter and the badge in the Validity block evaluate the validity at the current time.
+- **Week of month is approximate.** The week of the month is the day of the month divided by 7,
+  rounded up (days 1 to 7 are the first week), not a calendar week.
+- **Offsets.** A recurring time of day without a UTC offset uses the offset of its period's start or
+  end, else that of the overall window. Without any offset, the schedule is not evaluated
+  ("Schedule not evaluated"). Recurring times that pass midnight (22:00–06:00) count the hours after
+  midnight to the previous day when days, weeks or months are given.
+- **One offset per recurring time.** A recurring time is evaluated in one fixed UTC offset, taken
+  from the time itself, its period or the overall window. Across a change to or from daylight saving
+  time, it can be one hour off in the **active now** filter and the Validity block.
+- **Times without an offset.** A date-time written without a UTC offset (an overall window or a
+  period) is read in the local time zone of the machine that runs the analysis, as the viewer did
+  for the overall window before version 2.0.
+- **Some recurrences are not evaluated.** `recurringSpecialDay` and the DATEX II v3
+  `applicableInstanceOfDayWithinMonth` and `applicableCalenderWeekWithinMonth` are read but not
+  evaluated. They make a record scheduled. When only they could decide whether the record is in
+  force, the **active now** answer is unknown and the record stays visible. The inspector shows them
+  as "… (not evaluated)".
+- **Special days.** `recurringSpecialDay` is read in valid and exception periods: in the period
+  itself (DATEX II v3) or in `periodExtension/periodExtended` (v2.3). With
+  `intersectWithApplicableDays` true (or `1`), the special day narrows every day, week and month
+  recurrence of its period: for "Mondays that are public holidays", the **active now** answer is
+  unknown on a Monday and no on other days. With `false` (or `0`), the special day is an
+  alternative of its own, so inside the period's dates and times of day the answer is unknown unless
+  another recurrence of the period applies. When the flag is missing or not a boolean, which the
+  schemas do not allow, both readings apply and the answer is unknown wherever the special day could
+  matter.
+
 ## Size
 
 Files are streamed in a Web Worker. A 209 MB (16 MB gzipped) feed with 61,000 records works but needs

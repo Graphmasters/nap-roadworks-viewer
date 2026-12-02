@@ -1,11 +1,42 @@
 /// <reference types="node" />
 import { gzipSync } from 'node:zlib'
 import { describe, expect, it } from 'vitest'
-import { analyseDatex, extractText, isGzip, runChecks, sourceFromBytes } from '../src/index'
-import { BROKEN, NOT_DATEX, V2_MDM, V2_NO_CONFLICT, V2_REFS, V3_NDW, V3_SWAPPED } from './fixtures'
+import { analyseDatex, extractText, isGzip, limitedToVehicles, runChecks, sourceFromBytes } from '../src/index'
+import {
+  CARRIAGEWAY_WEIGHT_IMPACT,
+  BROKEN,
+  gml,
+  LINE_C,
+  LINE_E,
+  NOT_DATEX,
+  V2_MDM,
+  V2_NO_CONFLICT,
+  V2_LORRY_OVER_12,
+  V2_REFS,
+  V2_WEIGHT_CLOSURE,
+  V3_NDW,
+  V3_RICH,
+  V3_SWAPPED,
+  v2ClosureRec,
+  v2Doc,
+  v2Hours,
+  v2Impact,
+  v2LaneRestriction,
+  v2Period,
+  v2Rec,
+  v2Situation,
+  v3Doc,
+  v3Record,
+  v3Situation,
+} from './fixtures'
 
 const run = (xml: string | Uint8Array, opts = {}) => analyseDatex(sourceFromBytes(xml), opts)
 const rules = (r: Awaited<ReturnType<typeof run>>) => new Set(r.findings.map((f) => f.ruleId))
+const dq002 = (r: Awaited<ReturnType<typeof run>>) => r.passability.filter((f) => f.ruleId === 'DQ-RW-002')
+/** The reason for a closure whose cause lane status lies outside the closure's time. */
+const NOT_OVERLAPPING = 'Linked lane status does not overlap in time with the closure.'
+/** A window that never overlaps the June 2026 windows of the closure tests. */
+const JANUARY = { from: '2026-01-01T00:00:00+01:00', to: '2026-01-31T00:00:00+01:00' }
 
 describe('ingest', () => {
   it('detects gzip by magic bytes and decompresses', async () => {
@@ -498,5 +529,406 @@ describe('Verkehrsmeldungen profile (MDM 01-00-00)', async () => {
     expect(hits.map((f) => f.recordIds?.[0])).toEqual(['VM-1-R'])
     expect(hits[0]).toMatchObject({ severity: 'warning', layer: 'profile' })
     expect(hits[0]!.explanation).toMatch(/Heuristic: the georeferencing table of this profile/)
+  })
+})
+
+describe('closures limited to some vehicles', () => {
+  // Overall window 23:00–02:00 (+02:00), as German roadworks feeds publish night closures.
+  const NIGHT = { from: '2026-06-10T23:00:00+02:00', to: '2026-06-11T02:00:00+02:00' }
+  const weightClosure = (periods: string) => v2Doc(v2Situation('W-1', v2ClosureRec('W-1-C', LINE_C, { ...NIGHT, impact: CARRIAGEWAY_WEIGHT_IMPACT, periods })))
+
+  it('reads a whole-carriageway weight limit next to roadClosed as a closure for heavy vehicles', async () => {
+    const r = await run(V2_WEIGHT_CLOSURE)
+    const e = r.events.find((x) => x.id === 'W-1-C')!
+    // The record still reports a full closure as published; only passability reads the scope.
+    expect(e.type).toBe('fullClosure')
+    const p = r.recordPassability['W-1-C']!
+    expect(p).toMatchObject({ classification: 'restricted', routingAction: 'block_for_vehicles', laneEvidence: 'open', reportedClosure: true })
+    expect(p.vehicleScope).toMatchObject({ limited: true, carriagewayMaxWeight: 12000 })
+    expect(p.reasons.join(' ')).toContain('whole carriageway: max weight 12000')
+    // Open lanes do not contradict a closure that only applies to heavy vehicles.
+    expect(r.passability.filter((f) => f.ruleId === 'DQ-RW-002')).toEqual([])
+  })
+
+  it('stays restricted when the valid periods only repeat or split the overall window', async () => {
+    const periods =
+      v2Period('2026-06-10T23:00:00+02:00', '2026-06-11T00:00:00+02:00') +
+      v2Period('2026-06-11T00:00:00+02:00', '2026-06-11T02:00:00+02:00', '<recurringDayWeekMonthPeriod/>') +
+      v2Period(NIGHT.from, NIGHT.to)
+    const r = await run(weightClosure(periods))
+    const e = r.events.find((x) => x.id === 'W-1-C')!
+    expect(e.validity).toMatchObject({ schedule: 'continuous', declaresPeriods: true })
+    expect(e.validity.periods).toHaveLength(3)
+    expect(r.recordPassability['W-1-C']).toMatchObject({ classification: 'restricted', routingAction: 'block_for_vehicles' })
+  })
+
+  it('is conditional when it applies only at recurring times', async () => {
+    const r = await run(
+      v2Doc(v2Situation('W-1', v2ClosureRec('W-1-C', LINE_C, { impact: CARRIAGEWAY_WEIGHT_IMPACT, periods: v2Period(undefined, undefined, v2Hours('22:00:00', '06:00:00')) }))),
+    )
+    expect(r.events[0]!.validity.schedule).toBe('scheduled')
+    const p = r.recordPassability['W-1-C']!
+    expect(p).toMatchObject({ classification: 'conditional', routingAction: 'manual_review' })
+    expect(p.vehicleScope?.limited).toBe(true)
+    expect(r.passability).toEqual([])
+  })
+
+  it('reads a whole-carriageway weight limit next to carriagewayClosures as a closure for heavy vehicles too', async () => {
+    const after = `
+        <complianceOption>mandatory</complianceOption>
+        <roadOrCarriagewayOrLaneManagementType>carriagewayClosures</roadOrCarriagewayOrLaneManagementType>`
+    const r = await run(v2Doc(v2Situation('W-3', v2Rec('W-3-C', LINE_C, { type: 'RoadOrCarriagewayOrLaneManagement', impact: CARRIAGEWAY_WEIGHT_IMPACT, after }))))
+    const e = r.events.find((x) => x.id === 'W-3-C')!
+    expect(e.managementTypes).toEqual(['carriagewayClosures'])
+    expect(e.vehicleScope).toMatchObject({ limited: true, carriagewayMaxWeight: 12000 })
+    expect(limitedToVehicles(e)).toBe(true)
+    expect(r.recordPassability['W-3-C']).toMatchObject({ classification: 'restricted', routingAction: 'block_for_vehicles', reportedClosure: true })
+    expect(r.passability).toEqual([])
+  })
+
+  it('does not raise DQ-RW-001 when the cause carries only a stopping ban', async () => {
+    const r = await run(
+      v2Doc(
+        v2Situation(
+          'W-2',
+          v2Rec('W-2-W', LINE_C, { impact: v2Impact('H2H') }),
+          v2ClosureRec('W-2-C', LINE_C, { cause: 'W-2-W', impact: v2Impact(undefined, v2LaneRestriction('allLanesCompleteCarriageway', '7.5')) }),
+        ),
+      ),
+    )
+    expect(r.passability.filter((f) => f.ruleId === 'DQ-RW-001')).toEqual([])
+    expect(r.recordPassability['W-2-C']).toMatchObject({ classification: 'restricted', routingAction: 'block_for_vehicles', laneEvidence: 'parking_stopping_only' })
+  })
+})
+
+describe('closure and lane status (DQ-RW-002)', () => {
+  it('flags a closure whose own lane status keeps all lanes open', async () => {
+    const r = await run(v2Doc(v2Situation('O-1', v2ClosureRec('O-1-C', LINE_C, { impact: v2Impact('u1o') }))))
+    const f = r.passability.filter((x) => x.ruleId === 'DQ-RW-002')
+    expect(f).toHaveLength(1)
+    expect(f[0]).toMatchObject({
+      recordIds: ['O-1-C'],
+      laneEvidence: 'open',
+      classification: 'conflicting',
+      routingAction: 'manual_review',
+      message: 'Full closure reported, but the linked lane status keeps all lanes open.',
+    })
+    expect(r.recordPassability['O-1-C']).toMatchObject({ classification: 'conflicting', laneEvidence: 'open', routingAction: 'manual_review' })
+  })
+
+  it('flags a closure whose cause keeps all lanes open', async () => {
+    const r = await run(v2Doc(v2Situation('O-2', v2Rec('O-2-W', LINE_C, { impact: v2Impact('oo2oo') }), v2ClosureRec('O-2-C', LINE_C, { cause: 'O-2-W' }))))
+    const f = r.passability.find((x) => x.ruleId === 'DQ-RW-002')!
+    expect(f.recordIds).toEqual(['O-2-C', 'O-2-W'])
+    expect(f.message).toBe('Full closure reported, but the linked lane status keeps all lanes open.')
+    // The works record itself is passable: its lanes are open.
+    expect(r.recordPassability['O-2-W']!.classification).toBe('passable')
+  })
+
+  // A closure caused by a works record whose lane status is `lanes`; the windows and periods vary.
+  const caused = (lanes: string, works: { from?: string; to?: string; periods?: string } = {}, closure: { from?: string; to?: string; periods?: string } = {}) =>
+    run(v2Doc(v2Situation('T-1', v2Rec('T-1-W', LINE_C, { ...works, impact: v2Impact(lanes) }), v2ClosureRec('T-1-C', LINE_C, { ...closure, cause: 'T-1-W' }))))
+  const DAYS = { from: '2026-06-10T00:00:00+02:00', to: '2026-06-12T00:00:00+02:00' }
+
+  it('keeps an unreadable lane status of a cause that does not overlap, and says it could not be interpreted', async () => {
+    // Unknown codes are not set aside by time: the reason is the unreadable lane status, not the timing.
+    const r = await caused('Z', JANUARY)
+    expect(r.passability).toEqual([])
+    const p = r.recordPassability['T-1-C']!
+    expect(p).toMatchObject({ classification: 'closed', routingAction: 'block', laneEvidence: 'unknown' })
+    expect(p.reasons.join(' ')).toMatch(/could not be interpreted/)
+    expect(p.reasons).not.toContain(NOT_OVERLAPPING)
+  })
+
+  it('flags open cause lanes that overlap the closure in time', async () => {
+    const r = await caused('oo2oo')
+    expect(dq002(r).map((f) => f.recordIds)).toEqual([['T-1-C', 'T-1-W']])
+    expect(r.recordPassability['T-1-C']).toMatchObject({ classification: 'conflicting', routingAction: 'manual_review', laneEvidence: 'open' })
+  })
+
+  it('ignores open cause lanes whose overall window does not overlap the closure', async () => {
+    const r = await caused('oo2oo', JANUARY)
+    expect(dq002(r)).toEqual([])
+    const p = r.recordPassability['T-1-C']!
+    expect(p).toMatchObject({ classification: 'closed', routingAction: 'block', laneEvidence: 'absent' })
+    expect(p.reasons).toContain(NOT_OVERLAPPING)
+    expect(p.reasons).not.toContain('No lane status available to corroborate the closure claim.')
+  })
+
+  it('ignores open cause lanes whose explicit periods do not overlap the closure', async () => {
+    const r = await caused(
+      'oo2oo',
+      { ...DAYS, periods: v2Period('2026-06-10T08:00:00+02:00', '2026-06-10T18:00:00+02:00') },
+      { ...DAYS, periods: v2Period('2026-06-10T22:00:00+02:00', '2026-06-11T05:00:00+02:00') },
+    )
+    expect(dq002(r)).toEqual([])
+    // Night-only closure: scheduled, so conditional and reviewed rather than blocked.
+    const p = r.recordPassability['T-1-C']!
+    expect(p).toMatchObject({ classification: 'conditional', routingAction: 'manual_review', laneEvidence: 'absent' })
+    expect(p.reasons).toContain(NOT_OVERLAPPING)
+  })
+
+  it('still flags open cause lanes when the overlap cannot be decided', async () => {
+    // The works record has no end: the overlap is unknown, so its lanes count.
+    const r = await caused('oo2oo', { to: '' })
+    expect(dq002(r).map((f) => f.recordIds)).toEqual([['T-1-C', 'T-1-W']])
+    expect(r.recordPassability['T-1-C']).toMatchObject({ classification: 'conflicting', laneEvidence: 'open' })
+  })
+
+  it('treats partly open cause lanes the same way', async () => {
+    // xu2xo: one lane closed in each direction, so no direction is fully closed.
+    const overlapping = await caused('xu2xo')
+    expect(dq002(overlapping).map((f) => [f.laneEvidence, f.message])).toEqual([['partial', 'Full closure reported, but the linked lane status keeps lanes in both directions open.']])
+    expect(overlapping.recordPassability['T-1-C']).toMatchObject({ classification: 'conflicting', laneEvidence: 'partial' })
+
+    const apart = await caused('xu2xo', JANUARY)
+    expect(dq002(apart)).toEqual([])
+    expect(apart.recordPassability['T-1-C']).toMatchObject({ classification: 'closed', routingAction: 'block', laneEvidence: 'absent' })
+    expect(apart.recordPassability['T-1-C']!.reasons).toContain(NOT_OVERLAPPING)
+  })
+
+  it('keeps closed cause lanes as evidence whatever their time', async () => {
+    const r = await caused('x2x', JANUARY)
+    expect(r.passability).toEqual([])
+    expect(r.recordPassability['T-1-C']).toMatchObject({ classification: 'closed', laneEvidence: 'closure' })
+  })
+
+  it('always counts the closure\'s own lane status', async () => {
+    // The only valid period lies outside the overall window, so the record does not even overlap itself.
+    const periods = v2Period('2026-07-01T00:00:00+02:00', '2026-07-02T00:00:00+02:00')
+    const r = await run(v2Doc(v2Situation('T-2', v2ClosureRec('T-2-C', LINE_C, { periods, impact: v2Impact('u1o') }))))
+    expect(dq002(r).map((f) => f.recordIds)).toEqual([['T-2-C']])
+    expect(r.recordPassability['T-2-C']).toMatchObject({ classification: 'conflicting', laneEvidence: 'open' })
+  })
+
+  it('names the reason when there is no lane status, or one that cannot be read', async () => {
+    const none = await run(v2Doc(v2Situation('O-3', v2ClosureRec('O-3-C', LINE_C))))
+    expect(none.passability).toEqual([])
+    expect(none.recordPassability['O-3-C']).toMatchObject({ classification: 'closed', routingAction: 'block', laneEvidence: 'absent' })
+    expect(none.recordPassability['O-3-C']!.reasons).toContain('No lane status available to corroborate the closure claim.')
+
+    const unreadable = await run(v2Doc(v2Situation('O-4', v2ClosureRec('O-4-C', LINE_C, { impact: v2Impact('Z') }))))
+    expect(unreadable.passability).toEqual([])
+    const p = unreadable.recordPassability['O-4-C']!
+    expect(p).toMatchObject({ classification: 'closed', laneEvidence: 'unknown' })
+    expect(p.reasons.join(' ')).toMatch(/could not be interpreted/)
+    expect(p.reasons).not.toContain('No lane status available to corroborate the closure claim.')
+  })
+})
+
+describe('closure and stopping bans (DQ-RW-001) with vehicle scope and periods', () => {
+  const NEIGHBOUR_IMPACT = v2Impact('x2x', v2LaneRestriction('allLanesCompleteCarriageway', '12000.0'))
+  const conflict = (neighbourImpact: string) =>
+    run(
+      v2Doc(
+        v2Situation(
+          'N-1',
+          v2Rec('N-1-W', LINE_C, { impact: v2Impact('H2H') }),
+          v2ClosureRec('N-1-C', LINE_C, { cause: 'N-1-W' }),
+          v2ClosureRec('N-1-N', LINE_C, { impact: neighbourImpact }),
+        ),
+      ),
+    )
+  const dq001 = (r: Awaited<ReturnType<typeof run>>) => r.passability.filter((f) => f.ruleId === 'DQ-RW-001')
+
+  it('does not count a vehicle-limited neighbour as independent closure evidence', async () => {
+    const limited = await conflict(NEIGHBOUR_IMPACT)
+    const f = dq001(limited)
+    expect(f.map((x) => x.recordIds[0])).toEqual(['N-1-C'])
+    expect(f[0]!.assumptions.join(' ')).not.toContain('Independent closure evidence in:')
+    expect(limited.recordPassability['N-1-N']!.classification).toBe('restricted')
+
+    // Control: the same neighbour closing all lanes for all traffic does corroborate the closure.
+    const unscoped = await conflict(v2Impact('x2x'))
+    expect(dq001(unscoped)[0]!.assumptions).toContain('Independent closure evidence in: N-1-N.')
+  })
+
+  // The neighbour is a works record (no closure claim) whose lanes are all closed.
+  const worksNeighbour = (o: { impact: string; after?: string }) =>
+    run(
+      v2Doc(
+        v2Situation(
+          'N-2',
+          v2Rec('N-2-W', LINE_C, { impact: v2Impact('H2H') }),
+          v2ClosureRec('N-2-C', LINE_C, { cause: 'N-2-W' }),
+          v2Rec('N-2-N', LINE_C, o),
+        ),
+      ),
+    )
+
+  it('counts a works record with closed lanes as independent evidence, even with a vehicle scope', async () => {
+    // A whole-carriageway weight on a record without a closure claim limits nothing.
+    const weight = await worksNeighbour({ impact: NEIGHBOUR_IMPACT })
+    expect(weight.events.find((e) => e.id === 'N-2-N')!.vehicleScope).toMatchObject({ limited: false, carriagewayMaxWeight: 12000 })
+    expect(dq001(weight)[0]!.assumptions).toContain('Independent closure evidence in: N-2-N.')
+
+    // A vehicle selector does limit it, but it reports no closure, so its closed lanes still count.
+    const selector = await worksNeighbour({ impact: v2Impact('x2x'), after: V2_LORRY_OVER_12 })
+    const n = selector.events.find((e) => e.id === 'N-2-N')!
+    expect(n.vehicleScope?.limited).toBe(true)
+    expect(limitedToVehicles(n)).toBe(false)
+    expect(dq001(selector)[0]!.assumptions).toContain('Independent closure evidence in: N-2-N.')
+  })
+
+  const DAY = '2026-06-10T00:00:00+02:00'
+  const END = '2026-06-12T00:00:00+02:00'
+  const byPeriods = (closurePeriods: string, banPeriods: string) =>
+    run(
+      v2Doc(
+        v2Situation(
+          'P-1',
+          v2Rec('P-1-W', LINE_C, { from: DAY, to: END, periods: banPeriods, impact: v2Impact('H2H') }),
+          v2ClosureRec('P-1-C', LINE_C, { from: DAY, to: END, periods: closurePeriods, cause: 'P-1-W' }),
+        ),
+      ),
+    )
+  const nightClosure = v2Period('2026-06-10T22:00:00+02:00', '2026-06-11T05:00:00+02:00')
+
+  it('compares the explicit periods, not only the overall windows', async () => {
+    const r = await byPeriods(nightClosure, v2Period('2026-06-10T08:00:00+02:00', '2026-06-10T18:00:00+02:00'))
+    expect(dq001(r)).toEqual([])
+    // Night-only: the closure is scheduled, so it is conditional and reviewed rather than blocked.
+    expect(r.recordPassability['P-1-C']).toMatchObject({ classification: 'conditional', routingAction: 'manual_review', laneEvidence: 'absent' })
+    expect(r.recordPassability['P-1-C']!.reasons).toContain(NOT_OVERLAPPING)
+
+    const overlapping = await byPeriods(nightClosure, v2Period('2026-06-10T20:00:00+02:00', '2026-06-10T23:00:00+02:00'))
+    expect(dq001(overlapping).map((f) => f.recordIds)).toEqual([['P-1-C', 'P-1-W']])
+  })
+
+  it('blocks an unscheduled closure whose only stopping-ban cause never overlaps it', async () => {
+    const r = await run(
+      v2Doc(
+        v2Situation(
+          'P-2',
+          v2Rec('P-2-W', LINE_C, { from: '2026-01-01T00:00:00+01:00', to: '2026-01-31T00:00:00+01:00', impact: v2Impact('H2H') }),
+          v2ClosureRec('P-2-C', LINE_C, { from: DAY, to: END, cause: 'P-2-W' }),
+        ),
+      ),
+    )
+    expect(dq001(r)).toEqual([])
+    const p = r.recordPassability['P-2-C']!
+    expect(r.events.find((e) => e.id === 'P-2-C')!.validity.schedule).toBe('continuous')
+    expect(p).toMatchObject({ classification: 'closed', routingAction: 'block', laneEvidence: 'absent' })
+    expect(p.reasons).toContain(NOT_OVERLAPPING)
+  })
+
+  // A closure with several causes: the second `managedCause` is added to the one v2ClosureRec writes.
+  const withCauses = (rec: string, ids: string[]) =>
+    rec.replace(/<managedCause id="[^"]*" targetClass="SituationRecord" version="1"\/>/, ids.map((id) => `<managedCause id="${id}" targetClass="SituationRecord" version="1"/>`).join(''))
+
+  it('sets a partly open cause aside that does not overlap the closure, also for DQ-RW-001', async () => {
+    // W1: stopping ban only, same window as the closure. W2: one lane closed in each direction, in January.
+    const r = await run(
+      v2Doc(
+        v2Situation(
+          'M-1',
+          v2Rec('M-1-W1', LINE_C, { impact: v2Impact('H2H') }),
+          v2Rec('M-1-W2', LINE_C, { ...JANUARY, impact: v2Impact('xu2xo') }),
+          withCauses(v2ClosureRec('M-1-C', LINE_C, { cause: 'M-1-W1' }), ['M-1-W1', 'M-1-W2']),
+        ),
+      ),
+    )
+    expect(r.events.find((e) => e.id === 'M-1-C')!.causeRecordIds).toEqual(['M-1-W1', 'M-1-W2'])
+    expect(dq001(r).map((f) => f.recordIds)).toEqual([['M-1-C', 'M-1-W1']])
+    expect(dq002(r)).toEqual([])
+    expect(r.recordPassability['M-1-C']).toMatchObject({ classification: 'conflicting', routingAction: 'manual_review', laneEvidence: 'parking_stopping_only' })
+  })
+
+  it('reads an open cause next to a stopping-ban cause as DQ-RW-001, with or without a partly open cause at another time', async () => {
+    // W1: all lanes open, W3: stopping ban only, both in the closure's window; W2: partly open, in January.
+    // DQ-RW-001 applies when the timely lane statuses hold a stopping ban and no closed or partly open
+    // lanes; open lanes do not prevent it, so DQ-RW-001 lists the stopping ban only and DQ-RW-002 does not fire.
+    const situation = (withW2: boolean) =>
+      run(
+        v2Doc(
+          v2Situation(
+            'M-2',
+            v2Rec('M-2-W1', LINE_C, { impact: v2Impact('oo2oo') }),
+            ...(withW2 ? [v2Rec('M-2-W2', LINE_C, { ...JANUARY, impact: v2Impact('xu2xo') })] : []),
+            v2Rec('M-2-W3', LINE_C, { impact: v2Impact('H2H') }),
+            withCauses(v2ClosureRec('M-2-C', LINE_C, { cause: 'M-2-W1' }), withW2 ? ['M-2-W1', 'M-2-W2', 'M-2-W3'] : ['M-2-W1', 'M-2-W3']),
+          ),
+        ),
+      )
+    for (const r of [await situation(true), await situation(false)]) {
+      expect(dq001(r).map((f) => f.recordIds)).toEqual([['M-2-C', 'M-2-W3']])
+      expect(dq002(r)).toEqual([])
+      expect(r.recordPassability['M-2-C']).toMatchObject({ classification: 'conflicting', laneEvidence: 'parking_stopping_only' })
+    }
+  })
+
+  it('sets a stopping ban aside that does not overlap the closure, so overlapping open lanes still raise DQ-RW-002', async () => {
+    // W1: stopping ban, in January. W2: partly open, in January. W3: all lanes open, in the closure's window.
+    // Only W3 is timely; the January causes say nothing about the closure.
+    const doc = (causes: string[]) =>
+      run(
+        v2Doc(
+          v2Situation(
+            'M-3',
+            v2Rec('M-3-W1', LINE_C, { ...JANUARY, impact: v2Impact('H2H') }),
+            v2Rec('M-3-W2', LINE_C, { ...JANUARY, impact: v2Impact('xu2xo') }),
+            v2Rec('M-3-W3', LINE_C, { impact: v2Impact('oo2oo') }),
+            withCauses(v2ClosureRec('M-3-C', LINE_C, { cause: 'M-3-W1' }), causes),
+          ),
+        ),
+      )
+    for (const causes of [['M-3-W1', 'M-3-W2', 'M-3-W3'], ['M-3-W1', 'M-3-W3']]) {
+      const r = await doc(causes)
+      expect(dq001(r)).toEqual([])
+      expect(dq002(r).map((f) => f.recordIds)).toEqual([['M-3-C', 'M-3-W3']])
+      expect(r.recordPassability['M-3-C']).toMatchObject({ classification: 'conflicting', routingAction: 'manual_review', laneEvidence: 'open' })
+    }
+  })
+
+  it('lists only the stopping bans that overlap the closure in DQ-RW-001', async () => {
+    // W1: stopping ban in the closure's window, W2: stopping ban in January.
+    const r = await run(
+      v2Doc(
+        v2Situation(
+          'M-4',
+          v2Rec('M-4-W1', LINE_C, { impact: v2Impact('H2H') }),
+          v2Rec('M-4-W2', LINE_C, { ...JANUARY, impact: v2Impact('H2H') }),
+          withCauses(v2ClosureRec('M-4-C', LINE_C, { cause: 'M-4-W1' }), ['M-4-W1', 'M-4-W2']),
+        ),
+      ),
+    )
+    const f = dq001(r)
+    expect(f.map((x) => x.recordIds)).toEqual([['M-4-C', 'M-4-W1']])
+    expect(f[0]!.evidence.map((e) => e.recordId)).toEqual(['M-4-C', 'M-4-W1'])
+  })
+
+  it('assumes an overlap when recurring times are used', async () => {
+    const r = await byPeriods(nightClosure, v2Period(undefined, undefined, v2Hours('08:00:00', '18:00:00')))
+    const f = dq001(r)
+    expect(f).toHaveLength(1)
+    expect(f[0]!.assumptions.join(' ')).toContain('recurring times are used')
+  })
+})
+
+describe('conditional closures', () => {
+  it('blocks a closure whose valid periods only repeat the overall window', async () => {
+    const periods = v2Period('2026-06-10T00:00:00+02:00', '2026-06-15T00:00:00+02:00') + v2Period('2026-06-15T00:00:00+02:00', '2026-06-20T00:00:00+02:00')
+    const r = await run(v2Doc(v2Situation('C-1', v2ClosureRec('C-1-C', LINE_C, { periods }))))
+    expect(r.recordPassability['C-1-C']).toMatchObject({ classification: 'closed', routingAction: 'block' })
+  })
+
+  it('keeps a closure at recurring night hours conditional', async () => {
+    const rich = await run(V3_RICH)
+    expect(rich.events.find((e) => e.id === 'R-1-W')!.validity.schedule).toBe('scheduled')
+
+    const r = await run(
+      v3Doc(
+        v3Situation(
+          'C-2',
+          v3Record('C-2-C', gml(LINE_E), {
+            type: 'RoadOrCarriagewayOrLaneManagement',
+            periods: true,
+            after: `<sit:complianceOption>mandatory</sit:complianceOption><sit:roadOrCarriagewayOrLaneManagementType>roadClosed</sit:roadOrCarriagewayOrLaneManagementType>`,
+          }),
+        ),
+      ),
+    )
+    expect(r.events[0]!.validity).toMatchObject({ schedule: 'scheduled', periods: [{ timesOfDay: [{ from: '22:00:00', to: '06:00:00' }] }] })
+    expect(r.recordPassability['C-2-C']).toMatchObject({ classification: 'conditional', routingAction: 'manual_review' })
   })
 })

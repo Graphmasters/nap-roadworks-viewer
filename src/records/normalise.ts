@@ -6,6 +6,8 @@ import { laneEvidenceOf, laneStatesFromCode } from '../lanes/codes'
 import { linearElementLines, type LinearElementLine } from '../location/linear-element'
 import { decodeOpenlr } from '../location/openlr'
 import { utmToWgs84, utmZoneOf } from '../location/projection'
+import { parseValidity } from './validity'
+import { vehicleScopeOf } from './vehicles'
 import {
   child,
   childrenNamed,
@@ -187,17 +189,6 @@ function laneDetailOf(rec: XmlElement): LaneDetail {
   }
 }
 
-/** Leaf values below vehicle-characteristics elements, as `element=value`. */
-function vehicleCharacteristicsOf(rec: XmlElement): string[] {
-  const out = new Set<string>()
-  for (const local of ['forVehiclesWithCharacteristicsOf', 'vehicleCharacteristics']) {
-    for (const vc of descendants(rec, local)) {
-      for (const e of walk(vc)) if (!e.children.length && e.text) out.add(`${e.local}=${e.text}`)
-    }
-  }
-  return [...out].slice(0, 20)
-}
-
 /** Significant decimals of a coordinate token (trailing zeros do not count). */
 function decimalsOf(token: string): number {
   const i = token.indexOf('.')
@@ -216,14 +207,7 @@ function normaliseRecord(
   const warnings: string[] = []
 
   // validity
-  const validity = child(rec, 'validity')
-  const spec = child(validity, 'validityTimeSpecification')
-  const validFrom = textAt(spec, 'overallStartTime')
-  const validTo = textAt(spec, 'overallEndTime')
-  const hasPeriods =
-    childrenNamed(spec, 'validPeriod').length > 0 ||
-    childrenNamed(spec, 'exceptionPeriod').length > 0 ||
-    [...walk(rec)].some((e) => /^TimePeriod/.test(xsiType(e) ?? ''))
+  const validity = parseValidity(rec)
 
   // management, cause
   const managementTypes = [
@@ -244,7 +228,7 @@ function normaliseRecord(
   for (const field of ['laneStatusCoded', 'extendedLaneStatusCoded'] as const) {
     for (const e of descendants(rec, field)) if (e.text) laneCodes.push({ field, value: e.text, xmlPath: xmlPath(e, basePath) })
   }
-  const laneStates = laneCodes.flatMap((c) => laneStatesFromCode(c.value, c.field, c.xmlPath, { validFrom, validTo }))
+  const laneStates = laneCodes.flatMap((c) => laneStatesFromCode(c.value, c.field, c.xmlPath, { validFrom: validity.from, validTo: validity.to }))
   const impact = child(rec, 'impact')
   const laneImpact: LaneImpact = {
     numberOfLanesRestricted: num(textAt(impact, 'numberOfLanesRestricted')),
@@ -307,10 +291,7 @@ function normaliseRecord(
     causeRecordIds,
     description,
     comments,
-    validFrom,
-    validTo,
-    validityStatus: textAt(validity, 'validityStatus'),
-    hasPeriods,
+    validity,
     geometryConfidence: 'none',
     locationMethods: [...methods],
     roadNumber: deepestText(location, 'roadNumber'),
@@ -338,7 +319,7 @@ function normaliseRecord(
     speedManagementTypes: textsOf(rec, 'speedManagementType'),
     temporarySpeedLimit: num(deepestText(rec, 'temporarySpeedLimit')),
     generalNetworkManagementTypes: textsOf(rec, 'generalNetworkManagementType'),
-    vehicleCharacteristics: vehicleCharacteristicsOf(rec),
+    vehicleScope: vehicleScopeOf(rec, basePath, managementTypes.some((t) => FULL_CLOSURE_TYPES.has(t))),
     lengthAffected: num(deepestText(location, 'lengthAffected')),
     directionRelative: deepestText(location, 'directionRelativeOnLinearSection'),
     directionBound: deepestText(location, 'directionBoundOnLinearSection'),

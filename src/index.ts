@@ -5,6 +5,7 @@ export { analyseDatex, runChecks, FINDINGS_PER_RULE, type AnalyseOptions, type A
 export { openText, isGzip, sniffEncoding, sourceFromBytes, extractText, type ByteSource, type OpenedText } from './ingest/read'
 export { parseDatexStream, classifyNamespace, type ParseOptions, type ParseOutput, type ParseHeader } from './datex/parse'
 export { normaliseSituation, FULL_CLOSURE_TYPES, PARTIAL_CLOSURE_TYPES } from './records/normalise'
+export { isActiveAt, mergedIntervals, validityOverlap, type Activity } from './records/validity'
 export { applyGeometry, decideAxisOrder, distanceM, distanceToLineM, bearingDeg, angleDiff } from './location/geometry'
 export {
   laneStatesFromCode,
@@ -15,7 +16,7 @@ export {
 } from './lanes/codes'
 export { LANE_CATEGORIES, laneCategoriesOf, type LaneCategory, type LaneCategorySpec } from './lanes/categories'
 export { compareLanes, osmLaneAttributes, type LaneComparison, type LaneIndicator, type OsmLaneAttributes } from './lanes/compare'
-export { analysePassability, reportsFullClosure, passabilityToFinding, type PassabilityOutput } from './passability/classify'
+export { analysePassability, reportsFullClosure, limitedToVehicles, passabilityToFinding, type PassabilityOutput } from './passability/classify'
 export { PROFILES, detectProfile, profileById, type Profile, type ProfileContext } from './validation/profiles'
 export { feedChecks, recordChecks, openlrChecks, OPENLR_MAX_DNP_M } from './validation/rules'
 export { decodeOpenlr, validWgs84, usableOpenlr, describeOpenlr, normaliseFrc } from './location/openlr'
