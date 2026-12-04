@@ -33,6 +33,19 @@ export const PASS_LABEL: Record<Passability, string> = {
 
 const ROW = 46
 
+/**
+ * A select that starts on `current`, the filter's value. The controls are rebuilt for every file, so a select
+ * that ignored the filter would show "any" while the old filter still applied. Every filter select goes
+ * through here, and `current` is not optional.
+ */
+function filterSelect<T extends string>(label: string, options: Array<[value: T, text: string]>, current: T, onChange: (value: T) => void): HTMLSelectElement {
+  const el = h('select', { 'aria-label': label })
+  for (const [value, text] of options) el.append(h('option', { value }, text))
+  el.value = current
+  el.addEventListener('change', () => onChange(el.value as T))
+  return el
+}
+
 export class RecordList {
   readonly filter: RecordFilter = {
     types: new Set(['fullClosure', 'partialClosure', 'roadworks', 'unknown']),
@@ -45,6 +58,9 @@ export class RecordList {
   private result: AnalysisResult | null = null
   /** Lane categories per event index. */
   private laneCats: LaneCategory[][] = []
+  /** The search box's text as typed; `filter.text` is its trimmed, lower-case form. */
+  private searchText = ''
+  private searchTimer: ReturnType<typeof setTimeout> | undefined
   private visible: number[] = []
   private selected: number | null = null
   private viewport: HTMLElement
@@ -97,30 +113,41 @@ export class RecordList {
       })
       chips.append(h('label', { class: 'chip' }, cb, h('span', { class: 'swatch', style: `background:${TYPE_COLORS[t]}` }), `${TYPE_LABEL[t]} (${(counts[t] ?? 0).toLocaleString('en')})`))
     }
-    const pass = h('select', { 'aria-label': 'Passability' })
-    pass.append(h('option', { value: 'any' }, 'any passability'))
-    for (const [k, v] of Object.entries(PASS_LABEL)) pass.append(h('option', { value: k }, v))
-    pass.addEventListener('change', () => {
-      this.filter.passability = pass.value as Passability
-      this.apply()
-    })
-    const loc = h('select', { 'aria-label': 'Location' })
-    loc.append(h('option', { value: 'any' }, 'all locations'), h('option', { value: 'drawn' }, 'on the map'), h('option', { value: 'not-drawn' }, 'not drawable'), h('option', { value: 'openlr' }, 'OpenLR present'))
-    loc.addEventListener('change', () => {
-      this.filter.location = loc.value as RecordFilter['location']
-      this.apply()
-    })
-    const active = h('input', { type: 'checkbox' })
+    const pass = filterSelect<RecordFilter['passability']>(
+      'Passability',
+      [['any', 'any passability'], ...(Object.entries(PASS_LABEL) as Array<[Passability, string]>)],
+      this.filter.passability,
+      (v) => {
+        this.filter.passability = v
+        this.apply()
+      },
+    )
+    const loc = filterSelect<RecordFilter['location']>(
+      'Location',
+      [
+        ['any', 'all locations'],
+        ['drawn', 'on the map'],
+        ['not-drawn', 'not drawable'],
+        ['openlr', 'OpenLR present'],
+      ],
+      this.filter.location,
+      (v) => {
+        this.filter.location = v
+        this.apply()
+      },
+    )
+    const active = h('input', { type: 'checkbox', checked: this.filter.activeNow })
     active.addEventListener('change', () => {
       this.filter.activeNow = active.checked
       this.apply()
     })
-    const search = h('input', { type: 'search', placeholder: 'Search id, road, text…', 'aria-label': 'Search records' })
-    let t: ReturnType<typeof setTimeout>
+    // Starts from the text typed so far, so a box rebuilt for a new file keeps showing the search that applies.
+    const search = h('input', { type: 'search', placeholder: 'Search id, road, text…', 'aria-label': 'Search records', value: this.searchText })
     search.addEventListener('input', () => {
-      clearTimeout(t)
-      t = setTimeout(() => {
-        this.filter.text = search.value.trim().toLowerCase()
+      this.searchText = search.value
+      clearTimeout(this.searchTimer)
+      this.searchTimer = setTimeout(() => {
+        this.filter.text = this.searchText.trim().toLowerCase()
         this.apply()
       }, 200)
     })

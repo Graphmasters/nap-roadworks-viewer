@@ -39,6 +39,11 @@ const modeOsm = $<HTMLButtonElement>('mode-osm')
 
 let result: AnalysisResult | null = null
 let file: File | null = null
+/**
+ * Numbers the loads of a file. The worker, the XML requests and the XSD validation answer later, and an answer for an
+ * earlier load must not be shown with the file that is open now: each one checks that its number is still the current one.
+ */
+let loadId = 0
 let axisOverride: AxisOrder | undefined
 let profileOverride: string | undefined
 let xsd: XsdState = { status: 'none' }
@@ -59,17 +64,18 @@ const pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Err
 worker.onmessage = (ev: MessageEvent<WorkerResponse>) => {
   const m = ev.data
   if (m.type === 'progress') {
+    if (m.id !== loadId) return
     const pct = m.totalBytes ? Math.min(100, (m.bytesRead / m.totalBytes) * 100) : 0
     const view = loadView()
     view.bar.style.width = `${pct.toFixed(1)}%`
     view.text.textContent = `${formatBytes(m.bytesRead)} of ${formatBytes(m.totalBytes)} read · ${m.situations.toLocaleString('en')} situations · ${m.records.toLocaleString('en')} records`
-  } else if (m.type === 'result') onResult(m.result)
-  else if (m.type === 'extracted') pending.get(m.requestId)?.resolve(m.text)
+  } else if (m.type === 'result') {
+    if (m.id === loadId) onResult(m.result)
+  } else if (m.type === 'extracted') pending.get(m.requestId)?.resolve(m.text)
   else if (m.type === 'decompressed') pending.get(m.requestId)?.resolve(m.bytes)
   else if (m.type === 'error') {
-    for (const p of pending.values()) p.reject(new Error(m.message))
-    pending.clear()
-    if (!result) showLoadError(`Could not read the file: ${m.message}`)
+    if (m.requestId !== undefined) pending.get(m.requestId)?.reject(new Error(m.message))
+    else if (m.id === loadId) showLoadError(`Could not read the file: ${m.message}`)
   }
 }
 
@@ -143,10 +149,15 @@ function showLoadError(message: string) {
 
 function analyse() {
   if (!file) return
+  const id = ++loadId
   result = null
   xsd = { status: 'none' }
-  clearTimeout(autoMatch)
-  Object.assign(state, { result: null, index: null, xml: { status: 'idle' }, match: { status: 'idle' } })
+  state.result = null
+  // Nothing of the last file stays: not its selection on the map, in the list and in the inspector, nor the
+  // match and the way for that selection, nor a match that is still running. The map no longer draws its
+  // records, so none of them can be clicked while the new file loads.
+  select(null, false)
+  void roadMap.setEvents([], {}, new Set())
   intro.hidden = true
   const view = loadView()
   view.box.hidden = false
@@ -158,7 +169,7 @@ function analyse() {
   records.setResult(null)
   roadMap.showCandidates(null)
   render()
-  worker.postMessage({ type: 'analyse', file, fileName: file.name, axisOrder: axisOverride, profileId: profileOverride } satisfies WorkerRequest)
+  worker.postMessage({ type: 'analyse', id, file, fileName: file.name, axisOrder: axisOverride, profileId: profileOverride } satisfies WorkerRequest)
 }
 
 function onResult(r: AnalysisResult) {
@@ -216,15 +227,19 @@ function renderReportPanel() {
 
 async function runXsd(files: File[], main: string) {
   if (!file) return
+  const id = loadId
   xsd = { status: 'running' }
   renderReportPanel()
+  let outcome: XsdState
   try {
     const bytes = await request<Uint8Array>({ type: 'decompress' })
     if (bytes.length > XSD_MAX_BYTES) throw new Error(`The document is ${formatBytes(bytes.length)}; XSD validation in the browser is limited to ${formatBytes(XSD_MAX_BYTES)}.`)
-    xsd = { status: 'done', outcome: await validateWithXsd(bytes, files, main) }
+    outcome = { status: 'done', outcome: await validateWithXsd(bytes, files, main) }
   } catch (e) {
-    xsd = { status: 'error', message: (e as Error).message }
+    outcome = { status: 'error', message: (e as Error).message }
   }
+  if (id !== loadId) return // another file has been opened since: this is not the outcome for it
+  xsd = outcome
   renderReportPanel()
 }
 
@@ -234,6 +249,7 @@ const AUTO_MATCH_DELAY_MS = 250
 let autoMatch: ReturnType<typeof setTimeout> | undefined
 
 function select(i: number | null, fromList: boolean) {
+  if (i !== null && !result?.events[i]) return // no file is open (one is loading), or this is not one of its records
   matchAbort?.abort()
   wayAbort?.abort()
   clearTimeout(autoMatch)
@@ -302,13 +318,16 @@ async function loadXml(which: 'record' | 'situation') {
   if (!e) return
   const span = which === 'record' ? e.span : e.situationSpan
   const index = state.index
+  const id = loadId
+  const current = () => id === loadId && state.index === index // the same record of the same file is still selected
   state.xml = { status: 'loading' }
   render()
   try {
     const text = await request<string>({ type: 'extract', start: span.start, end: span.end })
-    if (state.index !== index) return
+    if (!current()) return
     state.xml = { status: 'done', value: { which, text } }
   } catch (err) {
+    if (!current()) return
     state.xml = { status: 'error', message: (err as Error).message }
   }
   render()
