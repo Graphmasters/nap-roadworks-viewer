@@ -1,7 +1,7 @@
 /// <reference types="node" />
 import { gzipSync } from 'node:zlib'
 import { describe, expect, it } from 'vitest'
-import { analyseDatex, extractText, isGzip, runChecks, sourceFromBytes } from '../src/index'
+import { analyseDatex, extractText, isGzip, oneSideFullyClosed, runChecks, sourceFromBytes, summariseLaneCode } from '../src/index'
 import {
   CARRIAGEWAY_WEIGHT_IMPACT,
   BROKEN,
@@ -1458,5 +1458,71 @@ describe('wording of restrictions and their findings', () => {
     const lane = await notRated(v2Impact(undefined, v2LaneRestriction('lane1', '3.5')))
     expect(lane.events[0]!.type).toBe('laneRestriction')
     expect(lane.rtti!.notRated['A-1-W']).toContain('not roadworks or a closure')
+  })
+})
+
+// `w` is a reversible lane, used by both directions in turn: alternating traffic on one shared lane.
+describe('reversible lanes (alternating traffic)', () => {
+  const closesASide = (code: string) => oneSideFullyClosed(summariseLaneCode(code))
+
+  it('closes a side only when the code has no reversible lane', () => {
+    for (const code of ['w2x', 'x2w', 'w2xr', 'lw2x', 'wlw2xr']) expect(closesASide(code), code).toBe(false)
+    for (const code of ['x2o', 'xx2xo', 'x2x', 'xx2oo']) expect(closesASide(code), code).toBe(true)
+    expect(summariseLaneCode('wlw2xr').reversibleLanes).toBe(2)
+    expect(summariseLaneCode('xx2oo').reversibleLanes).toBe(0)
+  })
+
+  it('flags a closure whose lane status shows a reversible lane, which is not a closed direction', async () => {
+    const r = await run(v2Doc(v2Situation('W-1', v2ClosureRec('W-1-C', LINE_C, { impact: v2Impact('w2x') }))))
+    expect(dq002(r).map((f) => f.recordIds)).toEqual([['W-1-C']])
+    expect(r.recordPassability['W-1-C']).toMatchObject({ classification: 'conflicting', routingAction: 'manual_review', laneEvidence: 'partial' })
+    expect(r.recordPassability['W-1-C']!.reasons.join(' ')).not.toContain('one-direction closure')
+  })
+
+  it('still reads a closed direction without a reversible lane as a one-direction closure', async () => {
+    const r = await run(v2Doc(v2Situation('W-2', v2ClosureRec('W-2-C', LINE_C, { impact: v2Impact('xx2oo') }))))
+    expect(dq002(r)).toEqual([])
+    expect(r.recordPassability['W-2-C']!.reasons).toContain('Lane status closes every lane of one direction: read as a one-direction closure.')
+  })
+})
+
+// The `overallSituation` of the German roadworks profiles is a situation record in `situationExtension`.
+describe('cause that is the overall record of a situation (REF-004)', () => {
+  const overall = (id: string) =>
+    `<situationExtension><situationExtended><overallSituation xsi:type="MaintenanceWorks" id="${id}" version="1"><situationRecordCreationTime>2026-04-01T00:00:00+02:00</situationRecordCreationTime></overallSituation></situationExtended></situationExtension>`
+  /** `v2Situation` closes the situation after its last record; the extension comes after the records. */
+  const withOverall = (situation: string, id: string) => situation.replace('\n    </situation>', `\n      ${overall(id)}\n    </situation>`)
+  const ref = (r: Awaited<ReturnType<typeof run>>, rule: string) => r.findings.filter((f) => f.ruleId === rule)
+
+  it('recognises the link: it resolves, and is an information, not a missing record', async () => {
+    const r = await run(v2Doc(withOverall(v2Situation('D-1', v2ClosureRec('D-1-C', LINE_C, { cause: 'D-1-gesamt', impact: v2Impact('xx2oo') })), 'D-1-gesamt')))
+    expect(r.situations[0]!.overallRecordId).toBe('D-1-gesamt')
+    expect(r.events.map((e) => e.id)).toEqual(['D-1-C']) // the overall record is not read as a record
+    expect(ref(r, 'REF-001')).toEqual([])
+    const f = ref(r, 'REF-004')
+    expect(f).toHaveLength(1)
+    expect(f[0]).toMatchObject({
+      severity: 'info',
+      recordIds: ['D-1-C'],
+      rawValue: 'D-1-gesamt',
+      message: 'Cause record D-1-gesamt referenced by D-1-C is the overall record of its situation, not one of the situation records.',
+    })
+  })
+
+  it('names the situation when the link goes to the overall record of another one', async () => {
+    const r = await run(
+      v2Doc(
+        withOverall(v2Situation('D-2', v2Rec('D-2-W', LINE_E)), 'D-2-gesamt'),
+        v2Situation('D-3', v2ClosureRec('D-3-C', LINE_C, { cause: 'D-2-gesamt', impact: v2Impact('xx2oo') })),
+      ),
+    )
+    expect(ref(r, 'REF-001')).toEqual([])
+    expect(ref(r, 'REF-004').map((f) => f.message)).toEqual(['Cause record D-2-gesamt referenced by D-3-C is the overall record of situation D-2, not one of the situation records.'])
+  })
+
+  it('keeps REF-001 for a cause that is nowhere in the file', async () => {
+    const r = await run(v2Doc(withOverall(v2Situation('D-4', v2ClosureRec('D-4-C', LINE_C, { cause: 'D-4-missing', impact: v2Impact('xx2oo') })), 'D-4-gesamt')))
+    expect(ref(r, 'REF-001').map((f) => f.rawValue)).toEqual(['D-4-missing'])
+    expect(ref(r, 'REF-004')).toEqual([])
   })
 })

@@ -175,6 +175,10 @@ export function analysePassability(situations: Situation[], events: RoadEvent[])
     list.push(e)
   }
 
+  /** `overallSituation` ids of the German roadworks profiles, with the situation that holds each. */
+  const overallRecords = new Map<string, string>()
+  for (const sit of situations) if (sit.overallRecordId !== undefined && !overallRecords.has(sit.overallRecordId)) overallRecords.set(sit.overallRecordId, sit.id)
+
   const findings: PassabilityFinding[] = []
   const records: Record<string, RecordPassability> = {}
   const referenceFindings: Finding[] = []
@@ -198,6 +202,22 @@ export function analysePassability(situations: Situation[], events: RoadEvent[])
             situationId: sit.id,
             recordIds: [r.id, cid],
             xmlPath: r.xmlPath,
+          })
+        } else if (overallRecords.has(cid)) {
+          // The link resolves: the overall record is a situation record of its own, outside `situationRecord`. The
+          // viewer does not read it, so nothing of the cause is checked.
+          const holder = overallRecords.get(cid)!
+          referenceFindings.push({
+            ruleId: 'REF-004',
+            severity: 'info',
+            layer: 'semantic',
+            message: `Cause record ${cid} referenced by ${r.id} is the overall record of ${holder === sit.id ? 'its situation' : `situation ${holder}`}, not one of the situation records.`,
+            explanation:
+              'The link resolves to the overallSituation in situationExtension. The viewer does not read that record, so lane or restriction evidence of the cause is not checked. Records usually name another situation record as their cause.',
+            situationId: sit.id,
+            recordIds: [r.id],
+            xmlPath: r.xmlPath,
+            rawValue: cid,
           })
         } else {
           referenceFindings.push({

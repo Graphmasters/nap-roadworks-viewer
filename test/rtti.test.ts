@@ -161,6 +161,18 @@ describe('RTTI 5-Star indicators', () => {
     expect(ceiling(r, 'plannedRoadworks', 'correctness')).toBe(0)
   })
 
+  it('does not call alternating traffic on a reversible lane a closed direction', async () => {
+    const works = (id: string, lanes: string) => run(v2Doc(v2Situation(id, v2Rec(`${id}-W`, LINE_A, { impact: v2Impact(lanes) }))))
+    // `w2x`: one lane shared by both directions in turn. It keeps the direction passable, so it is roadworks.
+    const alternating = await works('A-1', 'w2x')
+    expect(recordsWith(alternating, 'RTTI-TERM-01')).toEqual([])
+    expect(ceiling(alternating, 'plannedRoadworks', 'terminology')).toBe(5)
+    // `xx2xo`: every lane of the oncoming side closed, no reversible lane.
+    const closedSide = await works('A-2', 'xx2xo')
+    expect(recordsWith(closedSide, 'RTTI-TERM-01')).toEqual(['A-2-W'])
+    expect(ceiling(closedSide, 'plannedRoadworks', 'terminology')).toBe(2)
+  })
+
   it('measures outdated records against publicationTime', async () => {
     const ended = (to: string) =>
       run(v2Doc(v2Situation('O-1', v2Record('O-1-W', line(LINE_A), '', { from: '2026-04-10T00:00:00+02:00', to, created: '2026-04-01T00:00:00+02:00' }))))

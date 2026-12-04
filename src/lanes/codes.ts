@@ -34,6 +34,8 @@ export interface LaneCodeSummary {
   directionLanes: number
   closedOncoming: number
   closedDirection: number
+  /** Reversible lanes (`w`), used in both directions in turn: they belong to neither side. */
+  reversibleLanes: number
   evidence: LaneEvidence
 }
 
@@ -83,12 +85,14 @@ export function summariseLaneCode(code: string): LaneCodeSummary {
   let direction = 0
   let closedOncoming = 0
   let closedDirection = 0
+  let reversible = 0
   const unknown: string[] = []
   glyphs.forEach((g, i) => {
     if (g.symbol === 'unknown') unknown.push(g.char)
     if (g.symbol === 'noStoppingAbsolute' || g.symbol === 'noStoppingRestricted') noStopping++
     if (!DRIVING.has(g.symbol)) return
     driving++
+    if (g.symbol === 'reversible') reversible++
     if (g.symbol === 'closed') closed++
     else if (g.symbol === 'narrowDirection' || g.symbol === 'narrowOncoming') restricted++
     else if (g.symbol !== 'unknown') open++
@@ -121,6 +125,7 @@ export function summariseLaneCode(code: string): LaneCodeSummary {
     directionLanes: direction,
     closedOncoming,
     closedDirection,
+    reversibleLanes: reversible,
     evidence,
   }
 }
@@ -149,7 +154,13 @@ export function laneEvidenceOf(codes: Array<{ field: string; value: string }>): 
   return best
 }
 
-/** True when every driving lane on at least one side of the central separator is closed. */
+/**
+ * True when every driving lane on at least one side of the central separator is closed. A reversible
+ * lane (`w`, alternating traffic) belongs to neither side and is open to both in turn, so a code
+ * that has one never closes a side: `w2x` is one lane shared by both directions, not a closed
+ * direction.
+ */
 export function oneSideFullyClosed(s: LaneCodeSummary): boolean {
+  if (s.reversibleLanes > 0) return false
   return (s.directionLanes > 0 && s.closedDirection === s.directionLanes) || (s.oncomingLanes > 0 && s.closedOncoming === s.oncomingLanes)
 }

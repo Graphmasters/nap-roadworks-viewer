@@ -41,6 +41,7 @@ export const RULE_TITLE: Record<string, string> = {
   'REF-001': 'Unresolved cause reference',
   'REF-002': 'Cyclic cause references',
   'REF-003': 'Cause in another situation',
+  'REF-004': 'Cause is the overall record',
   'LOC-001': 'Location not drawable',
   'LOC-002': 'Approximate location',
   'LOC-003': 'Location warnings',

@@ -142,6 +142,15 @@ closure. See [Record type](passability.md#record-type) for the order in which th
 - The out-of-scope reason of the RTTI indicators for a partial closure without a roadworks cause now
   reads "partial closure without a roadworks cause" (`rtti.outOfScope`, `rtti.notRated`). It said
   "lane restriction" in 1.x, which is now a record type of its own.
+- A lane code with a reversible lane (`w`, alternating traffic on one shared lane) no longer counts as
+  a closed direction: `w2x` leaves a passage in both directions. `RTTI-TERM-01` no longer fires for
+  roadworks with such a code, and a closure whose lane status has one gets `DQ-RW-002` and is
+  `conflicting` with `manual_review`; in 1.x it was read as a one-direction closure. `LaneCodeSummary`
+  gains `reversibleLanes`. The `terminology` ceiling of the RTTI indicators can rise for feeds that publish
+  alternating traffic this way, and the new `DQ-RW-002` cases can lower it.
+- New finding `REF-004` (information): a `managedCause` that is the `overallSituation` of a situation
+  (`situationExtension/situationExtended`). In 1.x it was `REF-001`, "not in the file". `Situation`
+  gains `overallRecordId`, the id of that record; the record itself is not read.
 - `Recurrence.unresolved` lists restricting elements that are read but not evaluated:
   `recurringSpecialDay` and the DATEX II v3 `applicableInstanceOfDayWithinMonth` and
   `applicableCalenderWeekWithinMonth`. They make a record scheduled, and `isActiveAt` answers

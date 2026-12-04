@@ -294,8 +294,8 @@ A record claims a closure (`roadClosed`, `carriagewayClosures`), but the record 
 cause (`managedCause`) only describes a stopping or parking prohibition: extended lane codes such as
 `H` or `P` (see [Lanes](matching-lanes.md#lanes)), no closed lane. The steps:
 
-1. Resolve the `managedCause` links inside the situation. Missing (`REF-001`) and cyclic (`REF-002`)
-   references are reported separately.
+1. Resolve the `managedCause` links inside the situation. Missing (`REF-001`), cyclic (`REF-002`)
+   and overall-record (`REF-004`) references are reported separately.
 2. Read the lane evidence of the closure, or of its cause when the closure has none. When
    `laneStatusCoded` and `extendedLaneStatusCoded` disagree, the more restrictive reading wins.
    Unknown codes never count as open lanes. The open, partly open or stopping-ban lanes of a cause
@@ -378,7 +378,8 @@ vehicles the closure applies to.", and the assumptions add that the weight limit
 vehicles the closure applies to and does not replace `forVehiclesWithCharacteristicsOf`.
 
 A lane status that closes every lane of one direction is read as a one-direction closure instead,
-and not flagged. A restriction with `forVehiclesWithCharacteristicsOf` is not flagged either: its
+and not flagged. A reversible lane (`w`, alternating traffic) belongs to neither direction and is open to
+both in turn, so a lane status with one never closes a direction: a closure with `w2x` is flagged. A restriction with `forVehiclesWithCharacteristicsOf` is not flagged either: its
 open lanes are for the other vehicles. Before version 2.0, a closure whose lane status kept all
 lanes open got no finding.
 

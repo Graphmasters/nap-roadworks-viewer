@@ -123,6 +123,7 @@ export function normaliseSituation(sit: XmlElement, basePath: string): Normalise
       severity: textAt(sit, 'overallSeverity'),
       recordIds: events.map((e) => e.id),
       relatedSituationIds: [...new Set(related)],
+      overallRecordId: path(sit, 'situationExtension', 'situationExtended', 'overallSituation')?.attrs['id'],
       span: situationSpan,
       xmlPath: situationPath,
     },

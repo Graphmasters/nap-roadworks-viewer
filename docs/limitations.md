@@ -66,6 +66,17 @@ merged feature is kept and marked as such.
 OSM lane tags describe the usual layout and DATEX II a temporary one. A difference is a hint, not an
 error. The direction mapping between DATEX II and OSM is not verified.
 
+The XSD of the German roadworks profile leaves the meaning of a lane status code to an agreement. The
+viewer follows the MDM profile as `lane-status-viewer` decodes it, and reads `w` as a reversible
+lane that both directions use in turn.
+
+## Overall record of a situation
+
+The German roadworks profiles may add an `overallSituation` to a situation (`situationExtension/situationExtended`).
+It is a situation record of its own. The viewer reads only its id, to tell a `managedCause` link to it from
+a missing record (`REF-004`). The record is not listed, not drawn, not counted by the RTTI indicators and
+not checked for lane or restriction evidence.
+
 ## Vehicles and validity
 
 - **Weights as published.** The German roadworks profiles define `maxVehicleWeight` in tonnes, but

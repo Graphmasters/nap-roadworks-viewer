@@ -344,6 +344,12 @@ export interface Situation {
   recordIds: string[]
   /** Ids of related situations (v3 `relatedSituation`). */
   relatedSituationIds: string[]
+  /**
+   * Id of the `overallSituation` of the German roadworks profiles (`situationExtension/situationExtended`):
+   * a situation record of its own that sums the situation up. It is not one of the situation's records
+   * and is not read into `events`; the id only lets a `managedCause` link to it be recognised.
+   */
+  overallRecordId?: string
   span: SourceSpan
   xmlPath: string
 }
