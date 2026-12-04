@@ -294,8 +294,8 @@ A record claims a closure (`roadClosed`, `carriagewayClosures`), but the record 
 cause (`managedCause`) only describes a stopping or parking prohibition: extended lane codes such as
 `H` or `P` (see [Lanes](matching-lanes.md#lanes)), no closed lane. The steps:
 
-1. Resolve the `managedCause` links inside the situation. Missing (`REF-001`), cyclic (`REF-002`)
-   and overall-record (`REF-004`) references are reported separately.
+1. Resolve the `managedCause` links inside the situation. Missing (`REF-001`), cyclic (`REF-002`),
+   cross-situation (`REF-003`) and overall-record (`REF-004`) references are reported separately.
 2. Read the lane evidence of the closure, or of its cause when the closure has none. When
    `laneStatusCoded` and `extendedLaneStatusCoded` disagree, the more restrictive reading wins.
    Unknown codes never count as open lanes. The open, partly open or stopping-ban lanes of a cause

@@ -125,7 +125,7 @@ a record of its own that sums the situation up. It is not in the record list and
 Open it from the **Situation** section of the Record tab (*Overall record*), or from a cause link that points
 to it. The Record tab then shows it like a record, marked *overall record*, and the map highlights its
 location with an orange band and fits to it. It has no passability and no checks, so the QA, Lanes and
-Matching tabs are empty for it. Selecting a record, pressing Esc or opening another file removes the highlight.
+Matching tabs say they are not available for it. Selecting a record, pressing Esc or opening another file removes the highlight.
 
 ### Validity and restrictions
 
