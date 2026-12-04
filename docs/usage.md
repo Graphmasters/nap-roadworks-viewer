@@ -118,6 +118,15 @@ in the URL.
 | **Matching** | OSM road candidates with their score components ([details](matching-lanes.md#matching)). |
 | **OSM** | Tags of the selected or matched OSM way, each linked to the OSM wiki. |
 
+### Overall record of a situation
+
+The German roadworks profiles may give a situation an `overallSituation` (`situationExtension/situationExtended`),
+a record of its own that sums the situation up. It is not in the record list and not drawn with the records.
+Open it from the **Situation** section of the Record tab (*Overall record*), or from a cause link that points
+to it. The Record tab then shows it like a record, marked *overall record*, and the map highlights its
+location with an orange band and fits to it. It has no passability and no checks, so the QA, Lanes and
+Matching tabs are empty for it. Selecting a record, pressing Esc or opening another file removes the highlight.
+
 ### Validity and restrictions
 
 The badge at the top of the **Record** tab shows the record type, for example **Restriction** or

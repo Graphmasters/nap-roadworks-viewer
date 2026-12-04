@@ -91,6 +91,8 @@ export interface NormalisedSituation {
   events: RoadEvent[]
   geometries: PendingGeometry[]
   duplicateRecordIds: string[]
+  /** The geometry of `situation.overall`, to resolve with the axis order of the file. */
+  overallGeometry?: PendingGeometry
 }
 
 export function normaliseSituation(sit: XmlElement, basePath: string): NormalisedSituation {
@@ -116,6 +118,10 @@ export function normaliseSituation(sit: XmlElement, basePath: string): Normalise
     ...childrenNamed(sit, 'relatedSituation').map((e) => e.attrs['id']),
   ].filter((x): x is string => !!x)
 
+  const overallEl = path(sit, 'situationExtension', 'situationExtended', 'overallSituation')
+  const overall = overallEl ? normaliseRecord(overallEl, situationId, basePath, situationSpan) : undefined
+  if (overall) overall.event.overall = true
+
   return {
     situation: {
       id: situationId,
@@ -123,13 +129,14 @@ export function normaliseSituation(sit: XmlElement, basePath: string): Normalise
       severity: textAt(sit, 'overallSeverity'),
       recordIds: events.map((e) => e.id),
       relatedSituationIds: [...new Set(related)],
-      overallRecordId: path(sit, 'situationExtension', 'situationExtended', 'overallSituation')?.attrs['id'],
+      overall: overall?.event,
       span: situationSpan,
       xmlPath: situationPath,
     },
     events,
     geometries,
     duplicateRecordIds: duplicates,
+    overallGeometry: overall?.geometry,
   }
 }
 

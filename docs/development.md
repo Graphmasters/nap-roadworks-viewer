@@ -150,7 +150,8 @@ closure. See [Record type](passability.md#record-type) for the order in which th
   alternating traffic this way, and the new `DQ-RW-002` cases can lower it.
 - New finding `REF-004` (information): a `managedCause` that is the `overallSituation` of a situation
   (`situationExtension/situationExtended`). In 1.x it was `REF-001`, "not in the file". `Situation`
-  gains `overallRecordId`, the id of that record; the record itself is not read.
+  gains `overall`, that record as a `RoadEvent` with `overall: true` and its location resolved. It is not
+  in `Situation.recordIds` or `AnalysisResult.events`, so no check, passability or RTTI indicator sees it.
 - `Recurrence.unresolved` lists restricting elements that are read but not evaluated:
   `recurringSpecialDay` and the DATEX II v3 `applicableInstanceOfDayWithinMonth` and
   `applicableCalenderWeekWithinMonth`. They make a record scheduled, and `isActiveAt` answers

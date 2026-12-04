@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AnalysisResult } from '../../src/index'
 import type { WorkerRequest, WorkerResponse } from '../../app/worker'
 import type { XsdOutcome } from '../../app/xsd'
-import { V2_MDM, V2_NO_CONFLICT } from '../fixtures'
+import { LINE_C, V2_MDM, V2_NO_CONFLICT, v2ClosureRec, v2Doc, v2Impact, v2Situation } from '../fixtures'
 import { analyse, deferred, pageBody, trackListeners, wait } from './support'
 
 // main.ts is the page: it finds its elements by id, starts the worker and the map, and keeps the state of the open
@@ -51,6 +51,9 @@ vi.mock('../../app/map', () => ({
     }
     async showDetail(event: unknown) {
       this.log(['showDetail', event ? 'record' : null])
+    }
+    async showOverall(event: unknown, fit: boolean) {
+      this.log(['showOverall', event ? 'overall' : null, fit])
     }
     showWay(way: unknown, reversed: boolean) {
       this.log(['showWay', way ? 'way' : null, reversed])
@@ -328,5 +331,69 @@ describe('work that was started for the previous file', () => {
     const second = openFile('b.xml', V2_NO_CONFLICT)
     worker().emit({ type: 'error', id: second.id, message: 'unexpected end of file' })
     expect(text('progress-text')).toContain('Could not read the file: unexpected end of file')
+  })
+})
+
+// The overall record of a situation (situationExtension/overallSituation) is no record of the file: it is not in the
+// list. It is opened from the inspector and highlighted on the map for as long as it is open.
+describe('the overall record of a situation', () => {
+  const WITH_OVERALL = v2Doc(
+    v2Situation('G-1', v2ClosureRec('G-1-C', LINE_C, { cause: 'G-1-gesamt', impact: v2Impact('xx2oo') })).replace(
+      '\n    </situation>',
+      `<situationExtension><situationExtended><overallSituation xsi:type="MaintenanceWorks" id="G-1-gesamt" version="3"><situationRecordCreationTime>2026-04-01T00:00:00+02:00</situationRecordCreationTime><groupOfLocations xsi:type="Linear"><linearExtension><linearExtended><gmlLineString><posList>${LINE_C}</posList></gmlLineString></linearExtended></linearExtension></groupOfLocations></overallSituation></situationExtended></situationExtension>\n    </situation>`,
+    ),
+  )
+  const overallLink = () => [...$('inspector').querySelectorAll('button')].find((b) => b.textContent === 'G-1-gesamt')!
+  const overallCalls = () => fake.calls.filter(([name]) => name === 'showOverall')
+
+  async function openOverall() {
+    await load('a.xml', WITH_OVERALL)
+    fake.handlers!.onSelectEvent(0)
+    fake.calls.length = 0
+    overallLink().click()
+  }
+
+  it('is not in the list, and opens from the record that names it as cause', async () => {
+    await load('a.xml', WITH_OVERALL)
+    expect(recordsSummary()).toMatch(/^1 of 1 records/)
+    fake.handlers!.onSelectEvent(0)
+    expect(text('inspector')).toContain('(overall record)')
+    expect(text('inspector')).toContain('the selected record names it as its cause')
+  })
+
+  it('is highlighted on the map and shown in the inspector while it is open, with the list selection cleared', async () => {
+    await openOverall()
+    expect(overallCalls().at(-1)).toEqual(['showOverall', 'overall', true]) // after clearing the one before
+    expect(lastSelect()).toEqual(['select', null, false])
+    expect(text('inspector')).toContain('overall record')
+    expect(text('inspector')).toContain('It is highlighted on the map.')
+    expect(text('inspector')).toContain('G-1-gesamt')
+  })
+
+  it('has no QA, lanes or match tab', async () => {
+    await openOverall()
+    tab('QA').click()
+    expect(text('inspector')).toContain('Not available for the overall record')
+  })
+
+  it('stops being highlighted when a record is selected, on Esc, and when another file opens', async () => {
+    await openOverall()
+    fake.calls.length = 0
+    fake.handlers!.onSelectEvent(0)
+    expect(overallCalls().at(-1)).toEqual(['showOverall', null, false])
+    expect(text('inspector')).not.toContain('It is highlighted on the map.')
+
+    overallLink().click()
+    fake.calls.length = 0
+    escape()
+    expect(overallCalls().at(-1)).toEqual(['showOverall', null, false])
+    expect(text('inspector')).toContain('Select a record in the list or on the map.')
+
+    fake.handlers!.onSelectEvent(0)
+    overallLink().click()
+    fake.calls.length = 0
+    openFile('b.xml', V2_NO_CONFLICT)
+    expect(overallCalls().at(-1)).toEqual(['showOverall', null, false])
+    expect(text('inspector')).toContain('Load a DATEX II file')
   })
 })

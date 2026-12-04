@@ -1496,8 +1496,9 @@ describe('cause that is the overall record of a situation (REF-004)', () => {
 
   it('recognises the link: it resolves, and is an information, not a missing record', async () => {
     const r = await run(v2Doc(withOverall(v2Situation('D-1', v2ClosureRec('D-1-C', LINE_C, { cause: 'D-1-gesamt', impact: v2Impact('xx2oo') })), 'D-1-gesamt')))
-    expect(r.situations[0]!.overallRecordId).toBe('D-1-gesamt')
-    expect(r.events.map((e) => e.id)).toEqual(['D-1-C']) // the overall record is not read as a record
+    expect(r.situations[0]!.overall).toMatchObject({ id: 'D-1-gesamt', overall: true, recordType: 'MaintenanceWorks' })
+    expect(r.situations[0]!.recordIds).toEqual(['D-1-C']) // the overall record is not one of the situation's records
+    expect(r.events.map((e) => e.id)).toEqual(['D-1-C'])
     expect(ref(r, 'REF-001')).toEqual([])
     const f = ref(r, 'REF-004')
     expect(f).toHaveLength(1)
@@ -1524,5 +1525,46 @@ describe('cause that is the overall record of a situation (REF-004)', () => {
     const r = await run(v2Doc(withOverall(v2Situation('D-4', v2ClosureRec('D-4-C', LINE_C, { cause: 'D-4-missing', impact: v2Impact('xx2oo') })), 'D-4-gesamt')))
     expect(ref(r, 'REF-001').map((f) => f.rawValue)).toEqual(['D-4-missing'])
     expect(ref(r, 'REF-004')).toEqual([])
+  })
+})
+
+describe('overall record of a situation', () => {
+  const overallXml = (id: string, inner: string) =>
+    `<situationExtension><situationExtended><overallSituation xsi:type="MaintenanceWorks" id="${id}" version="3">${inner}</overallSituation></situationExtended></situationExtension>`
+  const FULL = `
+    <situationRecordCreationTime>2026-04-01T00:00:00+02:00</situationRecordCreationTime>
+    <validity><validityStatus>definedByValidityTimeSpec</validityStatus><validityTimeSpecification><overallStartTime>2026-06-01T00:00:00+02:00</overallStartTime><overallEndTime>2026-07-01T00:00:00+02:00</overallEndTime></validityTimeSpecification></validity>
+    <generalPublicComment><comment><values><value lang="DE">Erneuerung der Fahrbahn</value></values></comment><commentExtension><commentExtended><commentType2>roadworksName</commentType2></commentExtended></commentExtension></generalPublicComment>
+    <groupOfLocations xsi:type="Linear"><linearExtension><linearExtended><gmlLineString><posList>${LINE_C}</posList></gmlLineString></linearExtended></linearExtension></groupOfLocations>
+    <roadMaintenanceType>resurfacingWork</roadMaintenanceType>`
+  const doc = (extension: string) => v2Doc(v2Situation('G-1', v2Rec('G-1-W', LINE_C)).replace('\n    </situation>', `${extension}\n    </situation>`))
+
+  it('reads the overall record like a record: validity, comment, work type and location', async () => {
+    const r = await run(doc(overallXml('G-1-gesamt', FULL)))
+    const o = r.situations[0]!.overall!
+    expect(o).toMatchObject({ id: 'G-1-gesamt', version: '3', situationId: 'G-1', overall: true, description: 'Erneuerung der Fahrbahn', workTypes: ['resurfacingWork'] })
+    expect(o.validity).toMatchObject({ status: 'definedByValidityTimeSpec', from: '2026-06-01T00:00:00+02:00', to: '2026-07-01T00:00:00+02:00', schedule: 'continuous' })
+    expect(o.xmlPath).toBe("/d2LogicalModel/payloadPublication/situation[@id='G-1']/situationExtension/situationExtended/overallSituation[@id='G-1-gesamt']")
+    // Its location is resolved with the axis order of the file, like the record's.
+    expect(o.geometry).toEqual(r.events[0]!.geometry)
+    expect(o.geometry?.type).toBe('LineString')
+  })
+
+  it('is neither a record of the file nor looked at by a check, the passability or the RTTI indicators', async () => {
+    const without = await run(doc(''))
+    const withOverall = await run(doc(overallXml('G-1-gesamt', FULL)))
+    expect(withOverall.events.map((e) => e.id)).toEqual(['G-1-W'])
+    expect(Object.keys(withOverall.recordPassability)).toEqual(['G-1-W'])
+    expect(withOverall.findings).toEqual(without.findings)
+    expect(withOverall.rtti!.useCases).toEqual(without.rtti!.useCases)
+    expect(without.situations[0]!.overall).toBeUndefined()
+  })
+
+  it('keeps an overall record without a location, and without an id', async () => {
+    const r = await run(doc(`<situationExtension><situationExtended><overallSituation xsi:type="MaintenanceWorks"><situationRecordCreationTime>2026-04-01T00:00:00+02:00</situationRecordCreationTime></overallSituation></situationExtended></situationExtension>`))
+    const o = r.situations[0]!.overall!
+    expect(o.overall).toBe(true)
+    expect(o.geometry).toBeUndefined()
+    expect(o.id).toMatch(/^\(record at line \d+\)$/)
   })
 })

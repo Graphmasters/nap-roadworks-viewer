@@ -257,6 +257,11 @@ export interface SourceSpan {
 export interface RoadEvent {
   /** situationRecord id. */
   id: string
+  /**
+   * True for the `overallSituation` of a situation (`Situation.overall`), which is a situation record
+   * of its own and not one of the situation's `situationRecord` elements.
+   */
+  overall?: boolean
   version?: string
   situationId: string
   publicationId?: string
@@ -345,11 +350,12 @@ export interface Situation {
   /** Ids of related situations (v3 `relatedSituation`). */
   relatedSituationIds: string[]
   /**
-   * Id of the `overallSituation` of the German roadworks profiles (`situationExtension/situationExtended`):
-   * a situation record of its own that sums the situation up. It is not one of the situation's records
-   * and is not read into `events`; the id only lets a `managedCause` link to it be recognised.
+   * The `overallSituation` of the German roadworks profiles (`situationExtension/situationExtended`):
+   * a situation record of its own that sums the situation up. It is read like a record, with a
+   * location, but it is not one of `recordIds` and not in `AnalysisResult.events`: no check, no
+   * passability and no RTTI indicator looks at it. A `managedCause` link to it resolves to it.
    */
-  overallRecordId?: string
+  overall?: RoadEvent
   span: SourceSpan
   xmlPath: string
 }

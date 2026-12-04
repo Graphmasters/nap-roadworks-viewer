@@ -73,9 +73,10 @@ lane that both directions use in turn.
 ## Overall record of a situation
 
 The German roadworks profiles may add an `overallSituation` to a situation (`situationExtension/situationExtended`).
-It is a situation record of its own. The viewer reads only its id, to tell a `managedCause` link to it from
-a missing record (`REF-004`). The record is not listed, not drawn, not counted by the RTTI indicators and
-not checked for lane or restriction evidence.
+It is a situation record of its own. The viewer reads it like a record and shows it in the inspector, with its
+location highlighted on the map while it is open ([usage](usage.md#overall-record-of-a-situation)). It is not
+listed, not drawn with the records, not counted by the RTTI indicators and not checked: it has no
+passability, and a cause link to it is reported as `REF-004`, not judged.
 
 ## Vehicles and validity
 

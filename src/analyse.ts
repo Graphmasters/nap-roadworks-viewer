@@ -36,6 +36,8 @@ export async function analyseDatex(source: ByteSource, options: AnalyseOptions =
   const situations: Situation[] = []
   const events: RoadEvent[] = []
   const pending: PendingGeometry[] = []
+  /** Overall records are not in `events`; their geometry takes the axis order the records voted for. */
+  const overalls: Array<{ event: RoadEvent; geometry: PendingGeometry }> = []
   const duplicates: Array<{ situationId: string; id: string }> = []
   const votes = newVotes()
   const progress: AnalyseProgress = { bytesRead: 0, totalBytes: source.size, characters: 0, situations: 0, records: 0 }
@@ -60,6 +62,7 @@ export async function analyseDatex(source: ByteSource, options: AnalyseOptions =
     onSituation: (el, base) => {
       const n = normaliseSituation(el, base)
       situations.push(n.situation)
+      if (n.situation.overall && n.overallGeometry) overalls.push({ event: n.situation.overall, geometry: n.overallGeometry })
       for (let i = 0; i < n.events.length; i++) {
         events.push(n.events[i]!)
         pending.push(n.geometries[i]!)
@@ -74,6 +77,7 @@ export async function analyseDatex(source: ByteSource, options: AnalyseOptions =
 
   const axisOrder = decideAxisOrder(votes, options.axisOrder)
   for (let i = 0; i < events.length; i++) applyGeometry(events[i]!, pending[i]!, axisOrder.order)
+  for (const o of overalls) applyGeometry(o.event, o.geometry, axisOrder.order)
 
   const meta: FeedMeta = {
     ...parsed.header,

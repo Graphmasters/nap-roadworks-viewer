@@ -60,6 +60,8 @@ export type Loadable<T> = { status: 'idle' } | { status: 'loading'; note?: strin
 export interface InspectorState {
   result: AnalysisResult | null
   index: number | null
+  /** The overall record of a situation, open instead of a record (`index` is null then). */
+  overall?: RoadEvent
   tab: Tab
   xml: Loadable<{ which: 'record' | 'situation'; text: string }>
   way: Loadable<OsmWay> & { id?: string }
@@ -117,6 +119,8 @@ export interface InspectorCallbacks {
   runMatch(): void
   chooseCandidate(key: string, wayId?: string): void
   selectRecord(id: string): void
+  /** Opens the overall record of the situation; it is highlighted on the map. */
+  selectOverall(situationId: string): void
 }
 
 const TABS: Array<[Tab, string]> = [
@@ -139,7 +143,7 @@ export function renderInspector(el: HTMLElement, s: InspectorState, cb: Inspecto
   const body = h('div', { class: 'tab-body' })
   append(el, body)
 
-  const e = s.result && s.index !== null ? s.result.events[s.index] : undefined
+  const e = s.overall ?? (s.result && s.index !== null ? s.result.events[s.index] : undefined)
   if (s.tab === 'osm') return renderOsm(body, s, e)
   if (!s.result) {
     append(body, h('p', { class: 'muted' }, 'Load a DATEX II file to inspect its records.'))
@@ -149,8 +153,12 @@ export function renderInspector(el: HTMLElement, s: InspectorState, cb: Inspecto
     append(body, h('p', { class: 'muted' }, 'Select a record in the list or on the map.'))
     return
   }
+  if (e.overall && (s.tab === 'qa' || s.tab === 'lanes' || s.tab === 'match')) {
+    append(body, h('p', { class: 'muted' }, 'Not available for the overall record of a situation: it is not one of the records that are checked, matched or compared with lanes.'))
+    return
+  }
   if (s.tab === 'record') {
-    renderRecord(body, s.result, e)
+    renderRecord(body, s.result, e, cb)
     renderSituation(body, s.result, e, cb)
   }
   else if (s.tab === 'qa') renderQa(body, s.result, e)
@@ -163,13 +171,28 @@ function prov(text: string) {
   return h('span', { class: 'prov' }, text)
 }
 
-function renderRecord(el: HTMLElement, r: AnalysisResult, e: RoadEvent) {
+/** The causes of a record: a link to the overall record of the situation where a cause is that one. */
+function causeText(r: AnalysisResult, e: RoadEvent, cb: InspectorCallbacks): Child | undefined {
+  if (!e.causeType && !e.causeRecordIds.length) return undefined
+  const overallId = r.situations.find((x) => x.id === e.situationId)?.overall?.id
+  const parts: Child[] = [e.causeType ?? '']
+  e.causeRecordIds.forEach((id, i) => {
+    parts.push(i ? ', ' : ' → ')
+    if (id === overallId) parts.push(h('button', { type: 'button', class: 'linkish', onclick: () => cb.selectOverall(e.situationId) }, id), ' (overall record)')
+    else parts.push(id)
+  })
+  return parts
+}
+
+function renderRecord(el: HTMLElement, r: AnalysisResult, e: RoadEvent, cb: InspectorCallbacks) {
   const p = r.recordPassability[e.id]
   append(el, 
     h('h2', null, e.description ?? e.recordType ?? e.id),
+    e.overall ? h('p', { class: 'muted' }, 'The overall record of the situation (situationExtension/overallSituation). It is not one of the situation’s records, so it has no passability and no checks. It is highlighted on the map.') : null,
     h(
       'p',
       null,
+      e.overall ? [badge('overall record', 'muted'), ' '] : null,
       badge(TYPE_LABEL[e.type], `type-${e.type}`),
       e.vehicleScope?.limited && e.type !== 'restriction' ? [' ', badge('restriction', 'warning')] : null,
       ' ',
@@ -182,7 +205,7 @@ function renderRecord(el: HTMLElement, r: AnalysisResult, e: RoadEvent) {
       ['Type', [TYPE_LABEL[e.type], prov(`derived from ${{ managementType: 'management type', vehicleScope: 'management type and vehicle scope', weightLimit: 'weight limit for the whole carriageway', laneStatus: 'lane status', laneRestriction: 'lane restriction', recordType: 'record type', none: 'nothing' }[e.typeBasis]}`)]],
       ['Management', e.managementTypes.length ? [e.managementTypes.join(', '), prov('DATEX II')] : undefined],
       ['Compliance', e.complianceOption],
-      ['Cause', [e.causeType, e.causeRecordIds.length ? ` → ${e.causeRecordIds.join(', ')}` : ''].join('') || undefined],
+      ['Cause', causeText(r, e, cb)],
       ['Created', e.createdAt ? formatTime(e.createdAt) : undefined],
       ['Version time', e.versionTime ? formatTime(e.versionTime) : undefined],
       ['Road', [e.roadNumber, e.roadName].filter(Boolean).join(' · ') || undefined],
@@ -559,6 +582,21 @@ function renderSituation(parent: HTMLElement, r: AnalysisResult, e: RoadEvent, c
     h('h3', null, 'Situation ', h('code', null, e.situationId)),
     h('p', null, sit?.severity ? `Severity ${sit.severity} · ` : '', `${recs.length} record(s)`, all.length ? [' · ', badge(`${all.length} conflict(s)`, 'pass-conflicting')] : ''),
   )
+  // The overall record is no record of the file: it is opened from here (or from a cause link) and drawn on the map.
+  if (sit?.overall) {
+    const o = sit.overall
+    append(
+      el,
+      h(
+        'p',
+        { class: o.id === e.id ? 'current' : '' },
+        h('span', { class: 'muted' }, 'Overall record: '),
+        h('button', { type: 'button', class: 'linkish', onclick: () => cb.selectOverall(sit.id) }, o.id),
+        o.id === e.id ? ' (open)' : '',
+        e.causeRecordIds.includes(o.id) ? h('span', { class: 'muted' }, ' · the selected record names it as its cause') : '',
+      ),
+    )
+  }
   // Records linked to the selected one: its causes and the records that name it as cause.
   const linked = new Set([e.id, ...e.causeRecordIds, ...recs.filter((x) => x.causeRecordIds.includes(e.id)).map((x) => x.id)])
   const row = (x: RoadEvent) => {
@@ -576,7 +614,7 @@ function renderSituation(parent: HTMLElement, r: AnalysisResult, e: RoadEvent, c
       cats.length ? [' ', h('span', { class: 'lane-icons' }, ...cats.map((c) => laneCategoryIcon(c, 14, { title: true })))] : '',
       ' ',
       p ? badge(PASS_LABEL[p.classification], `pass-${p.classification}`) : null,
-      x.causeRecordIds.length ? h('div', { class: 'muted' }, `└ cause record → ${x.causeRecordIds.join(', ')}`) : null,
+      x.causeRecordIds.length ? h('div', { class: 'muted' }, `└ cause record → ${x.causeRecordIds.map((id) => (id === sit?.overall?.id ? `${id} (overall record)` : id)).join(', ')}`) : null,
     )
   }
   append(el, h('h4', null, 'Selected record and linked records'), h('ul', { class: 'records-tree' }, ...recs.filter((x) => linked.has(x.id)).map(row)))
