@@ -3,15 +3,20 @@
 
 import { analyseDatex, extractText, isGzip, type AnalysisResult, type AxisOrder, type ByteSource } from '../src/index'
 
+/**
+ * `id` numbers the loads of a file: the page ignores progress, results and errors of a load that another one has
+ * replaced. `requestId` pairs an answer with the extract or decompress request that it belongs to.
+ */
 export type WorkerRequest =
-  | { type: 'analyse'; file: Blob; fileName: string; axisOrder?: AxisOrder; profileId?: string }
+  | { type: 'analyse'; id: number; file: Blob; fileName: string; axisOrder?: AxisOrder; profileId?: string }
   | { type: 'extract'; requestId: number; start: number; end: number }
   | { type: 'decompress'; requestId: number }
 
 export type WorkerResponse =
-  | { type: 'progress'; bytesRead: number; totalBytes?: number; situations: number; records: number }
-  | { type: 'result'; result: AnalysisResult }
-  | { type: 'error'; message: string }
+  | { type: 'progress'; id: number; bytesRead: number; totalBytes?: number; situations: number; records: number }
+  | { type: 'result'; id: number; result: AnalysisResult }
+  /** The failure of an analyse request (`id`) or of an extract or decompress request (`requestId`). */
+  | { type: 'error'; message: string; id?: number; requestId?: number }
   | { type: 'extracted'; requestId: number; text: string }
   | { type: 'decompressed'; requestId: number; bytes: Uint8Array }
 
@@ -29,9 +34,9 @@ self.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
         fileName: msg.fileName,
         axisOrder: msg.axisOrder,
         profileId: msg.profileId,
-        onProgress: (p) => post({ type: 'progress', bytesRead: p.bytesRead, totalBytes: p.totalBytes, situations: p.situations, records: p.records }),
+        onProgress: (p) => post({ type: 'progress', id: msg.id, bytesRead: p.bytesRead, totalBytes: p.totalBytes, situations: p.situations, records: p.records }),
       })
-      post({ type: 'result', result })
+      post({ type: 'result', id: msg.id, result })
     } else if (msg.type === 'extract') {
       if (!source) throw new Error('No file loaded')
       post({ type: 'extracted', requestId: msg.requestId, text: await extractText(source, msg.start, msg.end) })
@@ -45,6 +50,7 @@ self.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
       post({ type: 'decompressed', requestId: msg.requestId, bytes }, [bytes.buffer])
     }
   } catch (e) {
-    post({ type: 'error', message: (e as Error).message ?? String(e) })
+    const message = (e as Error).message ?? String(e)
+    post(msg.type === 'analyse' ? { type: 'error', message, id: msg.id } : { type: 'error', message, requestId: msg.requestId })
   }
 }
