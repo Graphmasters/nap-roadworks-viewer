@@ -247,9 +247,11 @@ describe('vehicle scope: when it limits a record', () => {
       routingAction: 'block_for_vehicles',
       reasons: ['Some lanes closed.', 'Restricted for vehicles with characteristics of lorry; grossVehicleWeight > 12; whole carriageway: max weight 7.5.'],
     })
-    // All lanes closed: judged on the lane status alone.
+    // All lanes closed: the type and the routing follow the lane status. The weight, which lets vehicles
+    // up to it pass, contradicts the closed lanes (DQ-RW-003), so the record is to be reviewed.
     expect(event(r, 'B-5-P')).toMatchObject({ type: 'fullClosure', typeBasis: 'laneStatus' })
-    expect(r.recordPassability['B-5-P']).toMatchObject({ classification: 'closed', routingAction: 'manual_review' })
+    expect(r.recordPassability['B-5-P']).toMatchObject({ classification: 'conflicting', routingAction: 'manual_review' })
+    expect(r.passability.map((f) => [f.ruleId, f.recordIds])).toEqual([['DQ-RW-003', ['B-5-P']]])
   })
 
   it('limits a record without a closure by a vehicle selector', async () => {

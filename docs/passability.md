@@ -13,7 +13,7 @@ be checked rather than believed.
 | **restricted** | A [restriction](#restrictions): a closure for vehicles with certain characteristics, or a weight limit for the whole carriageway, also on a partial closure | block for vehicles |
 | **closed** | A full closure, confirmed or not contradicted by the lane status, or every lane of one direction closed | block (manual review if the closure is only inferred from the lane status) |
 | **conditional** | Closed or restricted, but only at certain times ([details](#continuous-or-scheduled)) | manual review / do not block |
-| **conflicting** | The closure contradicts its own or its cause's lane status (see below) | manual review |
+| **conflicting** | The closure contradicts its own or its cause's lane status, or closed lanes are contradicted by a residual road width or a weight limit stated with them (see [Contradictions](#contradictions)) | manual review |
 | **unknown** | No closure claim, no lane restriction or weight limit, and no lane status or unknown lane codes | do not block |
 
 *Block for vehicles* means: block the road for the vehicles the record names, keep it open for all
@@ -101,8 +101,9 @@ for the whole carriageway and no closure and no closed lane (step 6, `typeBasis`
 selector alone, on a record without a closure, does not make a restriction. A record that already
 has a partial-closure management type or a lane status that closes some or all lanes (steps 3 to 5)
 keeps that type whatever a selector or a weight limit says: for all lanes closed, the outcome is
-judged on the lane status alone, and for some lanes closed a weight limit for the whole carriageway
-still keeps heavier vehicles off the road ([Outcomes](#outcomes)). The inspector shows the vehicles and a second badge,
+judged on the lane status (a residual road width or a weight limit stated next to it contradicts it,
+[`DQ-RW-003`](#dq-rw-003-closed-lanes-with-a-stated-passage)), and for some lanes closed a weight
+limit for the whole carriageway still keeps heavier vehicles off the road ([Outcomes](#outcomes)). The inspector shows the vehicles and a second badge,
 **restriction**, and the Restriction filter keeps the record. In the library,
 `event.type === 'restriction'` tells whether a record is a restriction; `event.vehicleScope?.limited`
 tells whether it is limited to some vehicles.
@@ -121,7 +122,12 @@ its type comes only from a weight limit for the whole carriageway, is checked li
   [`DQ-RW-002`](#dq-rw-002-closure-with-open-lanes): **conflicting** with **manual review**.
 - If its causes only ban stopping or parking, it gets
   [`DQ-RW-001`](#dq-rw-001-closure-that-contradicts-its-cause) in the same way.
-- Otherwise (no lane status, closed lanes, every lane of one direction closed, lane codes that
+- If its lane status closes all lanes, its weight limit lets vehicles up to it pass, which the closed
+  lanes contradict: it gets
+  [`DQ-RW-003`](#dq-rw-003-closed-lanes-with-a-stated-passage), **conflicting** with **manual
+  review**. The same holds when the closed lanes are those of its cause and the weight limit is the
+  closure's own.
+- Otherwise (no lane status, every lane of one direction closed, lane codes that
   cannot be read, causes outside its validity), it is **restricted** with **block for vehicles**,
   or **conditional** with **manual review** when it is scheduled. The reasons add
   "forVehiclesWithCharacteristicsOf names no vehicles: the weight limit alone does not say which
@@ -138,7 +144,10 @@ characteristics of whole carriageway: max weight 7.5. All driving lanes open acc
 status.").
 
 A record that closes lanes keeps its partial or full closure type (steps 3 to 5), and the weight
-limit is shown next to it. For all lanes closed, the outcome is judged on the lane status alone. A
+limit is shown next to it. For all lanes closed, the outcome is judged on the lane status; a weight
+limit or a residual road width in the same record contradicts it
+([`DQ-RW-003`](#dq-rw-003-closed-lanes-with-a-stated-passage)), so the record is **conflicting** with
+**manual review**. A
 partial closure with a weight limit for the whole carriageway is **restricted** with **block for
 vehicles** (**conditional** with **manual review** when scheduled): the limit holds on the lanes
 that stay open as well. Its reasons add the vehicle characteristics (the selector, if there is one,
@@ -153,9 +162,10 @@ situation is rated as before, for example as roadworks. The vehicle classificati
 only records that name vehicles in `forVehiclesWithCharacteristicsOf` or `vehicleCharacteristics`,
 whatever their type; a weight limit does not count. Apart from that criterion, the vehicle scope
 changes no RTTI check directly. But `DQ-RW-001` and `DQ-RW-002` feed the terminology and correctness
-ceilings of the RTTI indicators. A closure that names its vehicles in `forVehiclesWithCharacteristicsOf`
+ceilings of the RTTI indicators, and `DQ-RW-003` the correctness ceiling. A closure that names its vehicles in `forVehiclesWithCharacteristicsOf`
 gets neither finding, so for it those ceilings can be higher. A weight-only restriction with a closure
-is checked like any closure (`DQ-RW-001` or `DQ-RW-002`), so it can lower them.
+is checked like any closure (`DQ-RW-001` or `DQ-RW-002`, and `DQ-RW-003` when closed lanes contradict its
+weight limit), so it can lower them.
 
 ### Lane restrictions
 
@@ -276,7 +286,7 @@ criteria such as `grossWeightCharacteristic` exist only in full DATEX II feeds.
 
 ## Contradictions
 
-Some records contradict themselves or each other. The viewer flags two patterns.
+Some records contradict themselves or each other. The viewer flags three patterns.
 
 ### DQ-RW-001: closure that contradicts its cause
 
@@ -383,6 +393,81 @@ scheduled.
 
 When the lane status of a closure cannot be interpreted (unknown codes), the reasons say so. They no
 longer say that no lane status is available.
+
+### DQ-RW-003: closed lanes with a stated passage
+
+A lane status closes all lanes (`x2x`, for example), but the same record also says that vehicles can
+pass: a residual road width above zero (`residualRoadWidth`), or a maximum vehicle weight above zero
+in a `laneRestriction` (`maxVehicleWeight`, for the whole carriageway or for one lane), which is
+the weight of the vehicles *allowed* on the lane. Both cannot be true. A value of zero is no passage
+and agrees with the closed lanes. The residual height and the minimum lane width are no passage
+either: one is a clearance, the other a width of the lane itself.
+
+The viewer cannot tell which statement is right, so it marks the records instead of choosing:
+
+- The record with the lane status is **conflicting** with **manual review**. It is conflicting
+  whether it claims a closure or not, whether it is scheduled or not, and whether it states the
+  passage itself or only a closure record does: its lane status is one half of the contradiction.
+- A closure record (`roadClosed`, `carriagewayClosures`) that this lane status confirms is
+  **conflicting** with **manual review** too. Its reasons say "Reports roadClosed.", "Lane status
+  confirms that all lanes are closed." and name the record that states the passage.
+- A closure record is also conflicting when it states the width or the weight itself and the closed
+  lanes are those of its cause.
+
+One finding covers the lane status record and the closures it confirms. When a closure takes its
+cause from another situation, the finding is filed under the situation of the closure, as for the
+other two rules. Its message reads, for
+example, "The closed lanes confirm the closure, but the record with the lane status (…) also states
+a residual road width of 3.5 m and a maximum vehicle weight of 3.5 for the whole carriageway, which
+leaves a passage." The evidence lists the lane status, each statement and each closure; the
+assumptions say that a value above zero is read as a passage and that weights are compared as
+published, without a unit.
+
+A closure that several records confirm with closed lanes stands when one of them states no passage
+and the closure record states none itself: the closure is **closed** with **block**, and only the
+record that contradicts itself is conflicting.
+A closure that names its vehicles in `forVehiclesWithCharacteristicsOf` is not checked: lanes that
+stay open for other vehicles are expected there. Its closed lanes do not count as evidence for
+another closure that names it as its cause either. A lane status that closes only some lanes, or
+none, leaves a passage anyway, so a width or a weight agrees with it. The finding changes no record
+type: a record with closed lanes stays a full closure.
+
+#### Example: closed, but 3.5 m stay open
+
+From [closure-with-passage-v2.xml](examples/closure-with-passage-v2.xml): a closure record names a
+construction works record as its cause.
+
+<!-- example: closure-with-passage-v2.xml -->
+```xml
+<cause xsi:type="ManagedCause">
+  <managedCause targetClass="SituationRecord" id="EX-9-W" version="1"/>
+</cause>
+```
+
+The cause closes all lanes, has no capacity left, and still gives a residual width and a weight
+limit for the whole carriageway:
+
+<!-- example: closure-with-passage-v2.xml -->
+```xml
+<capacityRemaining>0.0</capacityRemaining>
+<numberOfLanesRestricted>1</numberOfLanesRestricted>
+<originalNumberOfLanes>1</originalNumberOfLanes>
+<residualRoadWidth>3.5</residualRoadWidth>
+```
+
+<!-- example: closure-with-passage-v2.xml -->
+```xml
+<laneStatusCoded>x2x</laneStatusCoded>
+<laneRestriction>
+  <lane>allLanesCompleteCarriageway</lane>
+  <maxVehicleWeight>3.5</maxVehicleWeight>
+</laneRestriction>
+```
+
+Vehicles up to 3.5 t and 3.5 m wide would fit through a road that is closed. The viewer flags
+`DQ-RW-003`, classifies both records as **conflicting** and recommends **manual review**, instead of
+the plain **closed** with **block** that the closed lanes alone would give. The second situation in
+the file, `EX-10`, closes the same lanes without the width and the weight: it is **closed**.
 
 ### What a finding means
 

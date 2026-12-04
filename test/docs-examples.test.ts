@@ -5,7 +5,8 @@
 // page marks with `<!-- example: <file> -->` must match whole lines of that file (indentation ignored).
 //
 // Schema validity is checked by hand, not here (the schemas are not part of the repository):
-// lane-closure-v2.xml and lane-restriction-v2.xml against the MDM roadworks profile 04-00-00 XSD,
+// lane-closure-v2.xml, lane-restriction-v2.xml and closure-with-passage-v2.xml against the MDM roadworks
+// profile 04-00-00 XSD,
 // extended-lane-status-v2.xml against it without its extendedLaneStatusCoded elements,
 // vehicle-restricted-closure-v2.xml against the MDM roadworks profile 04-03-00 XSD (situation EX-5
 // also against 04-00-00; the vehicle selector of EX-6 exists only in 04-03-00), locations-v3.xml
@@ -118,6 +119,22 @@ describe('docs/examples', () => {
     expect(q.reasons).toEqual(['Restricted for vehicles with characteristics of whole carriageway: max weight 7.5.', 'All driving lanes open according to the lane status.'])
     // Neither claims a closure, so nothing contradicts anything.
     expect(r.passability).toHaveLength(0)
+  })
+
+  it('closure-with-passage-v2.xml: closed lanes next to a residual width and a weight limit conflict, the same closure without them does not', async () => {
+    const r = await load('closure-with-passage-v2.xml')
+    expect(r.profileId).toBe('de-mdm-roadworks-04-00-00')
+    expect(event(r, 'EX-9-W')).toMatchObject({ type: 'fullClosure', typeBasis: 'laneStatus', laneDetail: { residualRoadWidth: 3.5 } })
+    expect(event(r, 'EX-9-W').vehicleScope).toMatchObject({ limited: true, carriagewayMaxWeight: 3.5 })
+    for (const id of ['EX-9-W', 'EX-9-C']) expect(r.recordPassability[id], id).toMatchObject({ classification: 'conflicting', routingAction: 'manual_review', laneEvidence: 'closure' })
+    const dq = r.passability.filter((f) => f.ruleId === 'DQ-RW-003')
+    expect(dq).toHaveLength(1)
+    expect(dq[0]).toMatchObject({ recordIds: ['EX-9-W', 'EX-9-C'], classification: 'conflicting', routingAction: 'manual_review' })
+
+    // Without the width and the weight, the lane status confirms the closure.
+    expect(r.recordPassability['EX-10-C']).toMatchObject({ classification: 'closed', routingAction: 'block', laneEvidence: 'closure' })
+    expect(r.recordPassability['EX-10-W']).toMatchObject({ classification: 'closed', routingAction: 'manual_review' })
+    expect(r.passability.filter((f) => f.recordIds.some((id) => id.startsWith('EX-10')))).toEqual([])
   })
 
   it('every example quoted in the docs matches whole lines of its file', () => {

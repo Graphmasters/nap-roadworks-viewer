@@ -459,10 +459,10 @@ export function v2LaneRestriction(lane: string, maxVehicleWeight?: string, minLa
   return `<laneRestriction><lane>${lane}</lane>${maxVehicleWeight ? `<maxVehicleWeight>${maxVehicleWeight}</maxVehicleWeight>` : ''}${minLaneWidth ? `<minLaneWidth>${minLaneWidth}</minLaneWidth>` : ''}</laneRestriction>`
 }
 
-/** A v2 `impact` with an optional `laneStatusCoded` and further `impactExtended` content. */
-export function v2Impact(laneStatus: string | undefined, extended = ''): string {
+/** A v2 `impact` with an optional `laneStatusCoded`, further `impactExtended` content and an optional `residualRoadWidth`. */
+export function v2Impact(laneStatus: string | undefined, extended = '', residualRoadWidth?: string): string {
   return `
-        <impact><numberOfLanesRestricted>1</numberOfLanesRestricted><originalNumberOfLanes>2</originalNumberOfLanes>
+        <impact><numberOfLanesRestricted>1</numberOfLanesRestricted><originalNumberOfLanes>2</originalNumberOfLanes>${residualRoadWidth ? `<residualRoadWidth>${residualRoadWidth}</residualRoadWidth>` : ''}
           <impactExtension><impactExtended>${laneStatus ? `<laneStatusCoded>${laneStatus}</laneStatusCoded>` : ''}${extended}</impactExtended></impactExtension>
         </impact>`
 }

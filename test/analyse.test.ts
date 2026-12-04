@@ -603,10 +603,11 @@ describe('restrictions', () => {
     expect(p.reasons).toContain(MISSING_SELECTOR)
     expect(p.reasons).toContain('No lane status available to corroborate the closure claim.')
 
-    // Closed lanes corroborate it.
+    // Closed lanes next to the weight say two things at once: nobody passes, and vehicles up to the weight
+    // do. That is DQ-RW-003, not a corroboration.
     const closed = await run(v2Doc(v2Situation('W-6', v2ClosureRec('W-6-C', LINE_C, { impact: v2Impact('x2x', v2LaneRestriction('allLanesCompleteCarriageway', '12000.0')) }))))
-    expect(closed.passability).toEqual([])
-    expect(closed.recordPassability['W-6-C']).toMatchObject({ classification: 'restricted', routingAction: 'block_for_vehicles', laneEvidence: 'closure' })
+    expect(closed.passability.map((f) => [f.ruleId, f.recordIds])).toEqual([['DQ-RW-003', ['W-6-C']]])
+    expect(closed.recordPassability['W-6-C']).toMatchObject({ classification: 'conflicting', routingAction: 'manual_review', laneEvidence: 'closure' })
 
     // Unreadable lane codes do not contradict it either.
     const unreadable = await run(v2Doc(v2Situation('W-7', v2ClosureRec('W-7-C', LINE_C, { impact: v2Impact('Z', v2LaneRestriction('allLanesCompleteCarriageway', '12000.0')) }))))
@@ -847,6 +848,271 @@ describe('closure and lane status (DQ-RW-002)', () => {
   })
 })
 
+describe('closed lanes with a stated passage (DQ-RW-003)', () => {
+  const ALL = 'allLanesCompleteCarriageway'
+  const dq003 = (r: Awaited<ReturnType<typeof run>>) => r.passability.filter((f) => f.ruleId === 'DQ-RW-003')
+  /** A works record with the given impact and the roadClosed record that names it as its cause. */
+  const pair = (impact: string, o: { from?: string; to?: string; periods?: string } = {}) =>
+    run(v2Doc(v2Situation('P-1', v2Rec('P-1-W', LINE_C, { impact, ...o }), v2ClosureRec('P-1-C', LINE_C, { cause: 'P-1-W', ...o }))))
+  const WIDTH_AND_WEIGHT = v2Impact('x2x', v2LaneRestriction(ALL, '3.5'), '3.5')
+
+  it('marks both the closed lanes and the closure they confirm, in one finding', async () => {
+    const r = await pair(WIDTH_AND_WEIGHT)
+    const f = dq003(r)
+    expect(f).toHaveLength(1)
+    expect(f[0]).toMatchObject({
+      situationId: 'P-1',
+      recordIds: ['P-1-W', 'P-1-C'],
+      classification: 'conflicting',
+      reportedClosure: true,
+      laneEvidence: 'closure',
+      severity: 'warning',
+      routingAction: 'manual_review',
+      message:
+        'The closed lanes confirm the closure, but the record with the lane status (P-1-W) also states a residual road width of 3.5 m and a maximum vehicle weight of 3.5 for the whole carriageway, which leaves a passage.',
+    })
+    expect(f[0]!.evidence.map((e) => [e.recordId, e.rawValue])).toEqual([
+      ['P-1-W', 'x2x'],
+      ['P-1-W', '3.5'],
+      ['P-1-W', '3.5'],
+      ['P-1-C', 'roadClosed'],
+    ])
+    expect(f[0]!.evidence[0]!.xmlPath).toContain('laneStatusCoded')
+    expect(f[0]!.assumptions.join(' ')).toContain('Only a value above zero counts')
+
+    const PASSAGE = 'a residual road width of 3.5 m and a maximum vehicle weight of 3.5 for the whole carriageway, which leaves a passage (DQ-RW-003).'
+    expect(r.recordPassability['P-1-W']).toMatchObject({
+      classification: 'conflicting',
+      routingAction: 'manual_review',
+      reportedClosure: false,
+      laneEvidence: 'closure',
+      reasons: ['All driving lanes are closed according to the lane status (inferred, no explicit closure).', `The record also states ${PASSAGE}`],
+    })
+    expect(r.recordPassability['P-1-C']).toMatchObject({
+      classification: 'conflicting',
+      routingAction: 'manual_review',
+      reportedClosure: true,
+      laneEvidence: 'closure',
+      reasons: ['Reports roadClosed.', 'Lane status confirms that all lanes are closed.', `Cause record P-1-W also states ${PASSAGE}`],
+    })
+    // The type does not change: the lane status closes all lanes.
+    expect(r.events.map((e) => [e.id, e.type])).toEqual([
+      ['P-1-W', 'fullClosure'],
+      ['P-1-C', 'fullClosure'],
+    ])
+  })
+
+  it('also fires for the lane status record alone, and for a record that closes the road itself', async () => {
+    const alone = await run(v2Doc(v2Situation('P-2', v2Rec('P-2-W', LINE_C, { impact: v2Impact('x2x', '', '3.5') }))))
+    expect(dq003(alone).map((f) => [f.recordIds, f.reportedClosure, f.message])).toEqual([
+      [['P-2-W'], false, 'Lane status closes all lanes, but the record also states a residual road width of 3.5 m, which leaves a passage.'],
+    ])
+    expect(alone.recordPassability['P-2-W']).toMatchObject({ classification: 'conflicting', routingAction: 'manual_review', reportedClosure: false })
+
+    // A closure record with its own closed lanes and its own width.
+    const own = await run(v2Doc(v2Situation('P-3', v2ClosureRec('P-3-C', LINE_C, { impact: v2Impact('x2x', '', '3.5') }))))
+    expect(dq003(own).map((f) => [f.recordIds, f.reportedClosure])).toEqual([[['P-3-C'], true]])
+    expect(dq003(own)[0]!.evidence.at(-1)!.interpretation).toBe('Record claims a full closure (driving prohibition), and its own lane status closes all lanes.')
+    expect(own.recordPassability['P-3-C']).toMatchObject({ classification: 'conflicting', routingAction: 'manual_review', reportedClosure: true })
+    expect(own.recordPassability['P-3-C']!.reasons).toEqual([
+      'Reports roadClosed.',
+      'Lane status confirms that all lanes are closed.',
+      'The record also states a residual road width of 3.5 m, which leaves a passage (DQ-RW-003).',
+    ])
+  })
+
+  it('is conflicting at certain times as well, not conditional', async () => {
+    const periods = v2Period('2026-06-10T22:00:00+02:00', '2026-06-11T05:00:00+02:00')
+    const r = await pair(WIDTH_AND_WEIGHT, { periods })
+    expect(r.events[0]!.validity.schedule).toBe('scheduled')
+    expect(r.recordPassability['P-1-W']).toMatchObject({ classification: 'conflicting', routingAction: 'manual_review' })
+    expect(r.recordPassability['P-1-C']).toMatchObject({ classification: 'conflicting', routingAction: 'manual_review' })
+  })
+
+  it('counts a residual width, a weight for the whole carriageway or a weight for one lane, each alone, and a value above zero only', async () => {
+    const cases: Array<[string, string, boolean]> = [
+      ['width only', v2Impact('x2x', '', '3.5'), true],
+      ['weight for the whole carriageway only', v2Impact('x2x', v2LaneRestriction(ALL, '3.5')), true],
+      ['weight for one lane only', v2Impact('x2x', v2LaneRestriction('lane1', '7.5')), true],
+      ['kilograms as published', v2Impact('x2x', v2LaneRestriction(ALL, '3500.0')), true],
+      ['width of zero', v2Impact('x2x', '', '0'), false],
+      ['weight of zero', v2Impact('x2x', v2LaneRestriction(ALL, '0')), false],
+      ['width and weight of zero', v2Impact('x2x', v2LaneRestriction(ALL, '0.0'), '0.0'), false],
+      ['a minimum lane width is no passage', v2Impact('x2x', v2LaneRestriction(ALL, undefined, '3.0')), false],
+      ['a residual height is a clearance, no passage', v2Impact('x2x', '<residualHeight>4.2</residualHeight>'), false],
+      ['nothing stated', v2Impact('x2x'), false],
+    ]
+    for (const [name, impact, flagged] of cases) {
+      const r = await pair(impact)
+      expect(dq003(r).length, name).toBe(flagged ? 1 : 0)
+      expect(r.recordPassability['P-1-C']!.classification, name).toBe(flagged ? 'conflicting' : 'closed')
+      expect(r.recordPassability['P-1-C']!.routingAction, name).toBe(flagged ? 'manual_review' : 'block')
+      expect(r.recordPassability['P-1-W']!.classification, name).toBe(flagged ? 'conflicting' : 'closed')
+    }
+  })
+
+  it('does not fire when the lanes are not all closed', async () => {
+    // Narrowed lanes, a lane closed in one direction and open lanes all leave a passage, so a width or weight agrees with them.
+    for (const lanes of ['u2o', 'xu2oo', 'xx2oo', 'oo2oo', 'H2H']) {
+      const r = await pair(v2Impact(lanes, v2LaneRestriction(ALL, '3.5'), '3.5'))
+      expect(dq003(r), lanes).toEqual([])
+    }
+  })
+
+  it('does not fire for a closure that names its vehicles', async () => {
+    const r = await run(v2Doc(v2Situation('P-4', v2ClosureRec('P-4-C', LINE_C, { impact: WIDTH_AND_WEIGHT, vehicles: V2_LORRY_OVER_12 }))))
+    expect(dq003(r)).toEqual([])
+    expect(r.recordPassability['P-4-C']).toMatchObject({ classification: 'restricted', routingAction: 'block_for_vehicles' })
+  })
+
+  it('keeps a closure that another closed lane status confirms without a passage', async () => {
+    const twoCauses = (closure: string) => closure.replace('<groupOfLocations', '<cause xsi:type="ManagedCause"><managedCause id="P-5-A" targetClass="SituationRecord" version="1"/><managedCause id="P-5-B" targetClass="SituationRecord" version="1"/></cause><groupOfLocations')
+    const mixed = await run(
+      v2Doc(
+        v2Situation(
+          'P-5',
+          v2Rec('P-5-A', LINE_C, { impact: WIDTH_AND_WEIGHT }),
+          v2Rec('P-5-B', LINE_C, { impact: v2Impact('x2x') }),
+          twoCauses(v2ClosureRec('P-5-C', LINE_C)),
+        ),
+      ),
+    )
+    // The closure stands on P-5-B; only the record that contradicts itself is marked.
+    expect(mixed.recordPassability['P-5-C']).toMatchObject({ classification: 'closed', routingAction: 'block' })
+    expect(mixed.recordPassability['P-5-A']).toMatchObject({ classification: 'conflicting', routingAction: 'manual_review' })
+    expect(mixed.recordPassability['P-5-B']).toMatchObject({ classification: 'closed', routingAction: 'manual_review' })
+    expect(dq003(mixed).map((f) => f.recordIds)).toEqual([['P-5-A']])
+
+    // Both lane statuses state a passage: the closure is conflicting, with one finding for each.
+    const both = await run(
+      v2Doc(
+        v2Situation(
+          'P-6',
+          v2Rec('P-6-A', LINE_C, { impact: WIDTH_AND_WEIGHT }),
+          v2Rec('P-6-B', LINE_C, { impact: v2Impact('x2x', '', '3.0') }),
+          twoCauses(v2ClosureRec('P-6-C', LINE_C)).replace(/P-5-/g, 'P-6-'),
+        ),
+      ),
+    )
+    expect(both.recordPassability['P-6-C']).toMatchObject({ classification: 'conflicting', routingAction: 'manual_review' })
+    expect(dq003(both).map((f) => f.recordIds)).toEqual([
+      ['P-6-A', 'P-6-C'],
+      ['P-6-B', 'P-6-C'],
+    ])
+  })
+
+  it('also fires when the closure record states the passage and its cause shows the closed lanes', async () => {
+    const PASSAGE = 'a residual road width of 3.5 m and a maximum vehicle weight of 3.5 for the whole carriageway'
+    const r = await run(
+      v2Doc(
+        v2Situation(
+          'P-7',
+          v2Rec('P-7-W', LINE_C, { impact: v2Impact('x2x') }),
+          v2ClosureRec('P-7-C', LINE_C, { cause: 'P-7-W', impact: v2Impact(undefined, v2LaneRestriction(ALL, '3.5'), '3.5') }),
+        ),
+      ),
+    )
+    expect(dq003(r).map((f) => [f.recordIds, f.reportedClosure, f.message])).toEqual([
+      [['P-7-W', 'P-7-C'], true, `The closed lanes confirm the closure, but the closure record (P-7-C) states ${PASSAGE}, which leaves a passage.`],
+    ])
+    expect(dq003(r)[0]!.evidence.map((e) => [e.recordId, e.rawValue])).toEqual([
+      ['P-7-W', 'x2x'],
+      ['P-7-C', '3.5'],
+      ['P-7-C', '3.5'],
+      ['P-7-C', 'roadClosed'],
+    ])
+    expect(r.recordPassability['P-7-C']).toMatchObject({
+      classification: 'conflicting',
+      routingAction: 'manual_review',
+      reasons: [
+        'Reports roadClosed.',
+        'Restricted for vehicles with characteristics of whole carriageway: max weight 3.5.',
+        'forVehiclesWithCharacteristicsOf names no vehicles: the weight limit alone does not say which vehicles the closure applies to.',
+        'Lane status confirms that all lanes are closed.',
+        `The record also states ${PASSAGE}, which leaves a passage (DQ-RW-003).`,
+      ],
+    })
+    // The cause states no passage of its own, but its lane status is one half of the contradiction.
+    expect(r.recordPassability['P-7-W']).toMatchObject({
+      classification: 'conflicting',
+      routingAction: 'manual_review',
+      reasons: [
+        'All driving lanes are closed according to the lane status (inferred, no explicit closure).',
+        `The closure record P-7-C states ${PASSAGE}, which leaves a passage (DQ-RW-003).`,
+      ],
+    })
+
+    // The closure's own passage outweighs a second lane status without one: the closed lanes do not settle it.
+    const twoCauses = v2ClosureRec('P-8-C', LINE_C, { impact: v2Impact(undefined, v2LaneRestriction(ALL, '3.5')) }).replace(
+      '<groupOfLocations',
+      '<cause xsi:type="ManagedCause"><managedCause id="P-8-A" targetClass="SituationRecord" version="1"/><managedCause id="P-8-B" targetClass="SituationRecord" version="1"/></cause><groupOfLocations',
+    )
+    const both = await run(v2Doc(v2Situation('P-8', v2Rec('P-8-A', LINE_C, { impact: v2Impact('x2x') }), v2Rec('P-8-B', LINE_C, { impact: v2Impact('x2x') }), twoCauses)))
+    expect(both.recordPassability['P-8-C']).toMatchObject({ classification: 'conflicting', routingAction: 'manual_review' })
+    expect(dq003(both).map((f) => f.recordIds)).toEqual([
+      ['P-8-A', 'P-8-C'],
+      ['P-8-B', 'P-8-C'],
+    ])
+  })
+
+  it('files the finding under the situation of the closure when its cause is in another situation', async () => {
+    const passage = v2Impact('x2x', v2LaneRestriction(ALL, '3.5'), '3.5')
+    const bySituation = (r: Awaited<ReturnType<typeof run>>) => dq003(r).map((f) => [f.situationId, f.recordIds]).sort()
+    // The cause states the passage: its own situation reports it, and so does the situation of the closure.
+    const r = await run(v2Doc(v2Situation('X-A', v2ClosureRec('X-A-C', LINE_C, { cause: 'X-B-W' })), v2Situation('X-B', v2Rec('X-B-W', LINE_C, { impact: passage }))))
+    expect(bySituation(r)).toEqual([
+      ['X-A', ['X-B-W', 'X-A-C']],
+      ['X-B', ['X-B-W']],
+    ])
+    expect(r.recordPassability['X-A-C']).toMatchObject({ classification: 'conflicting', routingAction: 'manual_review' })
+    // Only the closure states it: one finding, in the situation of the closure, and the cause is conflicting too.
+    const closureOnly = await run(
+      v2Doc(
+        v2Situation('X-C', v2ClosureRec('X-C-C', LINE_C, { cause: 'X-D-W', impact: v2Impact(undefined, v2LaneRestriction(ALL, '3.5'), '3.5') })),
+        v2Situation('X-D', v2Rec('X-D-W', LINE_C, { impact: v2Impact('x2x') })),
+      ),
+    )
+    expect(bySituation(closureOnly)).toEqual([['X-C', ['X-D-W', 'X-C-C']]])
+    expect(closureOnly.recordPassability['X-D-W']).toMatchObject({ classification: 'conflicting', routingAction: 'manual_review' })
+    // Closures of two situations that share one cause get one finding each.
+    const shared = await run(
+      v2Doc(
+        v2Situation('X-E', v2ClosureRec('X-E-C', LINE_C, { cause: 'X-G-W' })),
+        v2Situation('X-F', v2ClosureRec('X-F-C', LINE_C, { cause: 'X-G-W' })),
+        v2Situation('X-G', v2Rec('X-G-W', LINE_C, { impact: passage })),
+      ),
+    )
+    expect(bySituation(shared)).toEqual([
+      ['X-E', ['X-G-W', 'X-E-C']],
+      ['X-F', ['X-G-W', 'X-F-C']],
+      ['X-G', ['X-G-W']],
+    ])
+  })
+
+  it('does not take the closed lanes of a closure for named vehicles as evidence', async () => {
+    // The lorry closure keeps its own result and states no passage for other traffic to contradict.
+    const lorry = v2ClosureRec('V-1-S', LINE_C, { vehicles: V2_LORRY_OVER_12, impact: v2Impact('x2x', v2LaneRestriction(ALL, '3.5'), '3.5') })
+    const plain = v2ClosureRec('V-1-C', LINE_C, { cause: 'V-1-S' })
+    const r = await run(v2Doc(v2Situation('V-1', lorry, plain)))
+    expect(dq003(r)).toEqual([])
+    expect(r.recordPassability['V-1-S']).toMatchObject({ classification: 'restricted', routingAction: 'block_for_vehicles' })
+    expect(r.recordPassability['V-1-C']).toMatchObject({ classification: 'closed', routingAction: 'block' })
+    // Nor does a passage that the plain closure states itself, next to such lanes.
+    const own = v2ClosureRec('V-2-C', LINE_C, { cause: 'V-2-S', impact: v2Impact(undefined, v2LaneRestriction(ALL, '3.5'), '3.5') })
+    const withOwn = await run(v2Doc(v2Situation('V-2', v2ClosureRec('V-2-S', LINE_C, { vehicles: V2_LORRY_OVER_12, impact: v2Impact('x2x') }), own)))
+    expect(dq003(withOwn)).toEqual([])
+  })
+
+  it('leaves DQ-RW-001 and DQ-RW-002 as they were', async () => {
+    // A cause that only bans stopping and states a width: the stopping ban is DQ-RW-001, not a closure.
+    const stopping = await pair(v2Impact('H2H', v2LaneRestriction(ALL, '3.5'), '3.5'))
+    expect(stopping.passability.map((f) => f.ruleId)).toEqual(['DQ-RW-001'])
+    // Open lanes next to a width: DQ-RW-002.
+    const open = await pair(v2Impact('oo2oo', '', '3.5'))
+    expect(open.passability.map((f) => f.ruleId)).toEqual(['DQ-RW-002'])
+  })
+})
+
 describe('closure and stopping bans (DQ-RW-001) with vehicle scope and periods', () => {
   const NEIGHBOUR_IMPACT = v2Impact('x2x', v2LaneRestriction('allLanesCompleteCarriageway', '12000.0'))
   const conflict = (neighbourImpact: string) =>
@@ -869,7 +1135,9 @@ describe('closure and stopping bans (DQ-RW-001) with vehicle scope and periods',
     const f = dq001(limited)
     expect(f.map((x) => x.recordIds[0])).toEqual(['N-1-C'])
     expect(f[0]!.assumptions.join(' ')).not.toContain('Independent closure evidence in:')
-    expect(limited.recordPassability['N-1-N']).toMatchObject({ classification: 'restricted', routingAction: 'block_for_vehicles' })
+    // Its own closed lanes and weight limit contradict each other (DQ-RW-003).
+    expect(limited.recordPassability['N-1-N']).toMatchObject({ classification: 'conflicting', routingAction: 'manual_review' })
+    expect(limited.passability.filter((x) => x.ruleId === 'DQ-RW-003').map((x) => x.recordIds)).toEqual([['N-1-N']])
 
     // The same with a vehicle selector instead of the weight.
     const named = await run(

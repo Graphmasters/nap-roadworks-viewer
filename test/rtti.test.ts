@@ -200,6 +200,28 @@ describe('RTTI 5-Star indicators', () => {
     expect(twoWays.findings.find((f) => f.ruleId === 'RTTI-SPEC-02')!.message).toBe('Closures are encoded in two ways: 1 with a closure management type, 1 only through lane status.')
   })
 
+  it('counts closed lanes with a stated passage (DQ-RW-003) as an internal contradiction only', async () => {
+    const pair = (id: string, impact: string) => run(v2Doc(v2Situation(id, v2Rec(`${id}-W`, LINE_C, { impact }), v2ClosureRec(`${id}-C`, LINE_C, { cause: `${id}-W` }))))
+    const clean = await pair('R-0', v2Impact('x2x'))
+    const bad = await pair('R-1', v2Impact('x2x', v2LaneRestriction('allLanesCompleteCarriageway', '3.5'), '3.5'))
+    expect(clean.passability).toEqual([])
+    expect(bad.passability.map((f) => f.ruleId)).toEqual(['DQ-RW-003'])
+    expect(bad.rtti!.recordUseCase).toEqual({ 'R-1-W': 'plannedClosure', 'R-1-C': 'plannedClosure' })
+
+    // Both records contradict themselves, so no record is free of contradictions.
+    expect(ceiling(clean, 'plannedClosure', 'correctness')).toBe(5)
+    expect(ceiling(bad, 'plannedClosure', 'correctness')).toBeLessThan(5)
+    expect(criterion(bad, 'plannedClosure', 'correctness').ruleIds).toContain('DQ-RW-003')
+    for (const id of ['R-1-W', 'R-1-C']) {
+      const n = bad.rtti!.recordNotes[id]!.filter((x) => x.criterion === 'correctness')
+      expect(n.map((x) => [x.text.startsWith('Internal contradiction (DQ-RW-003)'), x.ruleIds])).toEqual([[true, ['DQ-RW-003']]])
+    }
+    // It does not conflict with the TISA definitions of roadworks and closures: terminology stays as it was.
+    expect(ceiling(bad, 'plannedClosure', 'terminology')).toBe(ceiling(clean, 'plannedClosure', 'terminology'))
+    expect(criterion(bad, 'plannedClosure', 'terminology').ruleIds).not.toContain('DQ-RW-003')
+    expect(bad.rtti!.recordNotes['R-1-C']!.some((x) => x.criterion === 'terminology')).toBe(false)
+  })
+
   // Pin: the vehicle-scope and validity rework must not move any RTTI score.
   it('scores validity and vehicle classes as before the vehicle-scope and validity rework', async () => {
     // V3_RICH: recurring periods and a forVehiclesWithCharacteristicsOf selector give 5★.

@@ -44,7 +44,7 @@ down and why, including the rule and message behind each internal contradiction.
 | Linear referencing | A polyline on every record: a `gmlLineString` with at least two distinct positions, or a structured OpenLR line with at least two points, all valid WGS 84 positions, no published distance to the next point above 15 km, and no invalid or swapped OpenLR coordinates on the record (`OLR-001/002/003`). A line drawn from a `LinearElementByPoints` does not count (`RTTI-LIN-01/02/03`) | missing 0 |
 | ↳ Direction | Only on records with a polyline: is the traffic direction along it unambiguous? (`RTTI-DIR-01/02/03`, see below) | not unambiguous 2★ |
 | Accuracy | Upper bound from coordinate resolution (`RTTI-ACC-01`); points far from their own polyline (`RTTI-ACC-02`) | per distance thresholds |
-| Correctness | Share of records without internal contradictions | per % thresholds |
+| Correctness | Share of records without internal contradictions (`DQ-RW-001/002/003`, among others) | per % thresholds |
 | Completeness | Attribute completeness (start, end, polyline, direction, effect or cause), as the spec defines it for events | per % thresholds |
 | RTTI event message ID | id, version and version time on every record; no reused ids; probable duplicates (`RTTI-ID-01/02`) | problem 2★ |
 | Outdated messages | Age of ended records at `publicationTime` | 24 h 5★ … 4 weeks 1★ |

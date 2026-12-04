@@ -668,9 +668,9 @@ export function assessRtti(result: Pick<AnalysisResult, 'meta' | 'situations' | 
     {
       const recIds = new Set(recs.map((e) => e.id))
       const bad = new Set<string>()
-      for (const id of flagged('SEM-002', 'LANE-003', 'DQ-RW-001', 'DQ-RW-002')) if (recIds.has(id)) bad.add(id)
+      for (const id of flagged('SEM-002', 'LANE-003', 'DQ-RW-001', 'DQ-RW-002', 'DQ-RW-003')) if (recIds.has(id)) bad.add(id)
       for (const f of findings) if ((f.ruleId === 'RTTI-TERM-01' || f.ruleId === 'RTTI-DIR-02') && f.recordIds?.[0] && recIds.has(f.recordIds[0])) bad.add(f.recordIds[0])
-      const contradictionRules = new Set(['SEM-002', 'LANE-003', 'DQ-RW-001', 'DQ-RW-002', 'RTTI-TERM-01', 'RTTI-DIR-02'])
+      const contradictionRules = new Set(['SEM-002', 'LANE-003', 'DQ-RW-001', 'DQ-RW-002', 'DQ-RW-003', 'RTTI-TERM-01', 'RTTI-DIR-02'])
       for (const f of [...baseFindings, ...findings])
         if (contradictionRules.has(f.ruleId))
           for (const id of f.recordIds ?? []) if (bad.has(id)) note(id, 'correctness', undefined, `Internal contradiction (${f.ruleId}): ${f.message}`, [f.ruleId])
@@ -680,7 +680,7 @@ export function assessRtti(result: Pick<AnalysisResult, 'meta' | 'situations' | 
         ceiling: levelAbove(pct, thresholds.correctnessPct),
         evidence: `${recs.length - bad.size} of ${recs.length} records (${pct.toFixed(1)} %) are free of internal contradictions.`,
         ...capIds(bad),
-        ruleIds: ['SEM-002', 'LANE-003', 'DQ-RW-001', 'DQ-RW-002', 'RTTI-TERM-01', 'RTTI-DIR-02'],
+        ruleIds: ['SEM-002', 'LANE-003', 'DQ-RW-001', 'DQ-RW-002', 'DQ-RW-003', 'RTTI-TERM-01', 'RTTI-DIR-02'],
         notes: ['Upper bound only: correctness against reality needs ground truth. FRC is unknown, so the looser percentages are used.'],
       })
     }

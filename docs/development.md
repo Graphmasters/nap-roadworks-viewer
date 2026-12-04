@@ -25,7 +25,7 @@ result.events                     // normalised records (GeoJSON geometry with g
                                   // geometryConfidence, lanes, validity, vehicleScope, …)
 result.findings                   // findings with rule id, severity, layer, xmlPath
 result.recordPassability          // per record: classification, routing action, vehicleScope, reasons
-result.passability                // DQ-RW-001 / DQ-RW-002 findings with evidence and assumptions
+result.passability                // DQ-RW-001 / 002 / 003 findings with evidence and assumptions
 result.rtti                       // RTTI 5-Star ceilings per use case and criterion
 ```
 
@@ -100,8 +100,15 @@ closure. See [Record type](passability.md#record-type) for the order in which th
 - A record that closes lanes keeps its partial or full closure type. When it also has a weight limit
   for the whole carriageway, a partial closure moves from `do_not_block` to `block_for_vehicles`
   (`conditional` with `manual_review` when scheduled) and its reasons name the weight limit; a
-  full closure by lane status is judged on the lane status alone.
+  full closure by lane status is judged on the lane status, unless the record also states a residual
+  road width or a weight limit (`DQ-RW-003`, below).
 - No restriction counts as independent closure evidence in another record's `DQ-RW-001`.
+- New finding `DQ-RW-003`: a lane status that closes all lanes next to a residual road width
+  (`residualRoadWidth`) or a maximum vehicle weight (`maxVehicleWeight`) above zero. The record with
+  the lane status, and the closure records it confirms, move from `closed` to `conflicting` with
+  `manual_review` (also from `restricted` with `block_for_vehicles` for a weight-only closure with its
+  own closed lanes, and from `conditional`). A zero value, a residual height and a minimum lane
+  width do not count. A closure with `forVehiclesWithCharacteristicsOf` is not checked.
 - Lane restrictions are `restricted` with `do_not_block` (`conditional` when scheduled).
 - `VehicleScope.limited` is true for a `forVehiclesWithCharacteristicsOf` selector with content, or
   for a weight limit for the whole carriageway, on any record. Only a closure, or a weight limit on
@@ -124,9 +131,10 @@ closure. See [Record type](passability.md#record-type) for the order in which th
   Both findings ignore the open, partly open or stopping-ban lanes of a cause record whose validity
   does not overlap with the closure (overall windows or explicit periods); when the overlap cannot
   be decided, they still count.
-- Both findings feed the terminology and correctness ceilings of the [RTTI indicators](rtti.md). The
+- `DQ-RW-001` and `DQ-RW-002` feed the terminology and correctness ceilings of the [RTTI indicators](rtti.md),
+  and `DQ-RW-003` the correctness ceiling. The
   new `DQ-RW-002` cases, for example a closure with its own all-open lane status, can lower both
-  ceilings. Findings that no longer fire (periods that do not intersect, causes that do not overlap,
+  ceilings, and every `DQ-RW-003` record counts as one with an internal contradiction. Findings that no longer fire (periods that do not intersect, causes that do not overlap,
   restrictions with `forVehiclesWithCharacteristicsOf`) can raise them. The use cases of the RTTI
   indicators do not change: a restriction that is a closure (`typeBasis` `'vehicleScope'`) still
   counts as a closure there, and neither a restriction from a weight limit (`'weightLimit'`) nor a

@@ -82,6 +82,14 @@ error. The direction mapping between DATEX II and OSM is not verified.
   [lane restriction](passability.md#lane-restrictions). It does not make a closure a restriction.
   The residual height (the largest height that can pass) and the vehicles involved in an incident
   are shown, but do not make a restriction either.
+- **Closed lanes with a stated passage are only flagged.** A lane status that closes all lanes next
+  to a residual road width or a maximum vehicle weight above zero is reported as
+  [`DQ-RW-003`](passability.md#dq-rw-003-closed-lanes-with-a-stated-passage). The viewer reads the
+  width and the weight as a statement that vehicles can pass. Some publishers may copy the limits of
+  a construction phase into a phase that closes the road, so the closed lanes can be the correct
+  statement; the viewer cannot tell and asks for a manual review. It compares the statements of the
+  record that shows the closed lanes and of the closure record, not those of other records in the
+  situation, and it does not read other fields, such as the remaining capacity, as a passage.
 - **A weight limit for the whole carriageway is a restriction, but a closed lane wins.** Without a
   closure, the limit applies to every lane, so no heavier vehicle can use the road: the record is a
   [restriction](passability.md#record-type). That reading rests on the profile's description of

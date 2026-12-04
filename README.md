@@ -167,9 +167,10 @@ The documentation describes each step in detail, with tested XML examples:
   tile features are split into OSM ways, and how `laneStatusCoded` and `extendedLaneStatusCoded` are
   read.
 - **[Passability and contradictions](https://graphmasters.github.io/nap-roadworks-viewer/docs/passability/):** the classes and routing actions, and the
-  contradiction checks `DQ-RW-001` (a closure whose cause only bans stopping or parking) and
-  `DQ-RW-002` (a closure whose lane status keeps all lanes open, or lanes open in both directions),
-  and how restrictions, lane restrictions and validity periods are read.
+  contradiction checks `DQ-RW-001` (a closure whose cause only bans stopping or parking),
+  `DQ-RW-002` (a closure whose lane status keeps all lanes open, or lanes open in both directions)
+  and `DQ-RW-003` (closed lanes next to a residual road width or a weight limit that lets vehicles
+  pass), and how restrictions, lane restrictions and validity periods are read.
 - **[RTTI 5-Star ceilings](https://graphmasters.github.io/nap-roadworks-viewer/docs/rtti/):** which criteria are checked in the file, what counts as a
   polyline and an unambiguous direction, and the assumptions behind the ceilings.
 
@@ -197,7 +198,7 @@ result.meta                // DATEX II version, publication type, namespaces, ex
 result.events              // normalised records (GeoJSON geometry, lanes, validity, vehicleScope, …)
 result.findings            // findings with rule id, severity, layer, xmlPath
 result.recordPassability   // per record: classification, routing action, vehicleScope, reasons
-result.passability         // DQ-RW-001 / DQ-RW-002 findings with evidence and assumptions
+result.passability         // DQ-RW-001 / 002 / 003 findings with evidence and assumptions
 result.rtti                // RTTI 5-Star ceilings per use case and criterion
 ```
 

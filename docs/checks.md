@@ -64,6 +64,7 @@ lane status and location methods. Checks on this level include:
 | `LANE-001` … `LANE-003` | Unknown lane-status symbols, basic and extended lane status disagree, more lanes restricted than exist |
 | `REF-001` … `REF-003` | `managedCause` link not in the file, cyclic cause links, cause in another situation |
 | `DQ-RW-001`, `DQ-RW-002` | Closures that contradict their lane evidence: a closure whose cause only bans stopping or parking, or a closure whose lane status keeps all lanes open, or lanes open in both directions, without a `forVehiclesWithCharacteristicsOf` that names the vehicles. A restriction with `forVehiclesWithCharacteristicsOf` is not checked; a restriction that reports a closure and has only a weight limit for the whole carriageway is checked like any closure; a weight limit without a closure claims nothing to check ([details](passability.md#contradictions)) |
+| `DQ-RW-003` | Closed lanes that the same record contradicts: the lane status closes all lanes, but a residual road width or a maximum vehicle weight above zero says that vehicles can pass. Marks the lane status record and the closures it confirms as conflicting ([details](passability.md#dq-rw-003-closed-lanes-with-a-stated-passage)) |
 
 ## OpenLR
 

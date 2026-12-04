@@ -63,6 +63,108 @@ export function reportsFullClosure(e: RoadEvent): boolean {
 /** True when the record is in force only at certain times (periods, recurring times, exceptions). */
 const scheduled = (e: RoadEvent) => e.validity.schedule === 'scheduled'
 
+/** A statement that vehicles can pass, read from a record: a residual road width or a vehicle weight limit above zero. */
+interface PassageStatement {
+  /** The value as published, for the evidence. */
+  rawValue: string
+  /** For a sentence: `residual road width 3.5 m`. */
+  text: string
+  interpretation: string
+}
+
+/**
+ * What a record states about vehicles that can pass. A residual road width above zero says that part of
+ * the road stays open; a maximum vehicle weight above zero (for the whole carriageway or for one lane)
+ * says that vehicles up to that weight are allowed. Zero says that nothing passes, which agrees with
+ * closed lanes. The residual height is a clearance and a minimum lane width is not a passage, so
+ * neither counts.
+ */
+function passageStatements(e: RoadEvent): PassageStatement[] {
+  const out: PassageStatement[] = []
+  const width = e.laneDetail.residualRoadWidth
+  if (width !== undefined && width > 0)
+    out.push({ rawValue: String(width), text: `a residual road width of ${width} m`, interpretation: `Residual road width ${width} m: part of the road stays open.` })
+  for (const l of e.vehicleScope?.laneRestrictions ?? []) {
+    if (l.maxVehicleWeight === undefined || l.maxVehicleWeight <= 0) continue
+    const where = l.lane === ALL_LANES ? 'the whole carriageway' : l.lane
+    out.push({
+      rawValue: String(l.maxVehicleWeight),
+      text: `a maximum vehicle weight of ${l.maxVehicleWeight} for ${where}`,
+      interpretation: `Maximum vehicle weight ${l.maxVehicleWeight} for ${where}: vehicles up to this weight are allowed.`,
+    })
+  }
+  return out
+}
+
+/**
+ * A record `c` whose lane status closes all lanes, with the closure records it confirms, for DQ-RW-003.
+ * The passage is stated by `c`, by a closure record, or by both. `situationId` is the situation of the
+ * record that is checked: a closure may take its cause from another situation, and its finding belongs
+ * to its own situation, as DQ-RW-001 and DQ-RW-002 do.
+ */
+interface PassageConflict {
+  situationId: string
+  c: RoadEvent
+  closures: RoadEvent[]
+}
+
+function notePassage(conflicts: Map<string, PassageConflict>, situationId: string, c: RoadEvent, closure?: RoadEvent): void {
+  const key = `${situationId}\u0000${c.id}`
+  let entry = conflicts.get(key)
+  if (!entry) conflicts.set(key, (entry = { situationId, c, closures: [] }))
+  if (closure && !entry.closures.includes(closure)) entry.closures.push(closure)
+}
+
+/**
+ * A closure that names its vehicles in `forVehiclesWithCharacteristicsOf`: lanes can stay open for other
+ * vehicles, so its lane status and its stated passage say nothing about a closure for all traffic.
+ */
+const closureForNamedVehicles = (e: RoadEvent) => reportsFullClosure(e) && e.type === 'restriction' && !!e.vehicleScope?.sources.includes('forVehiclesWithCharacteristicsOf')
+
+const statedList = (s: PassageStatement[]) => s.map((x) => x.text).join(' and ')
+
+function passageFinding({ situationId, c, closures }: PassageConflict): PassabilityFinding {
+  // Records that state a passage: the one with the lane status, and any closure record with one of its own.
+  const holders = [c, ...closures.filter((r) => r !== c)].map((h) => ({ h, stated: passageStatements(h) })).filter((x) => x.stated.length)
+  const lanes = laneEvidenceOf(c.laneCodes)
+  const assumptions = [
+    'Lane status is interpreted with the MDM roadworks profile 04-00-00 alphabet.',
+    'A residual road width or a maximum vehicle weight above zero is read as a statement that vehicles can pass. The feed does not say whether the closed lanes or the passage are right.',
+  ]
+  if (closures.some((r) => r !== c)) assumptions.push('The closure record and the record with the lane status are assumed to describe the same road section and direction.')
+  if (holders.some((x) => x.stated.some((s) => s.text.includes('weight')))) assumptions.push('Weights are compared as published: the profile unit is tonnes, but some feeds publish kilograms. Only a value above zero counts, so no unit is assumed.')
+  const parts = holders.map(({ h, stated }) =>
+    h !== c ? `the closure record (${h.id}) states ${statedList(stated)}` : closures.length && !closures.includes(c) ? `the record with the lane status (${c.id}) also states ${statedList(stated)}` : `the record also states ${statedList(stated)}`,
+  )
+  return {
+    ruleId: 'DQ-RW-003',
+    situationId,
+    recordIds: [...new Set([c.id, ...closures.map((r) => r.id)])],
+    classification: 'conflicting',
+    reportedClosure: closures.length > 0,
+    laneEvidence: 'closure',
+    severity: 'warning',
+    evidence: [
+      {
+        recordId: c.id,
+        xmlPath: c.laneCodes.find((x) => x.value === lanes.code)?.xmlPath ?? c.xmlPath,
+        rawValue: lanes.code,
+        interpretation: `Lane status: ${LANE_EVIDENCE_TEXT.closure}${describeCounts(lanes.summary)}.`,
+      },
+      ...holders.flatMap(({ h, stated }) => stated.map((s) => ({ recordId: h.id, xmlPath: h.xmlPath, rawValue: s.rawValue, interpretation: s.interpretation }))),
+      ...closures.map((r) => ({
+        recordId: r.id,
+        xmlPath: r.xmlPath,
+        rawValue: r.managementTypes.filter((t) => FULL_CLOSURE_TYPES.has(t)).join(', '),
+        interpretation: r === c ? 'Record claims a full closure (driving prohibition), and its own lane status closes all lanes.' : `Record claims a full closure (driving prohibition). Its lane evidence is the lane status of ${c.id}.`,
+      })),
+    ],
+    routingAction: 'manual_review',
+    assumptions,
+    message: `${closures.length ? 'The closed lanes confirm the closure' : 'Lane status closes all lanes'}, but ${parts.join(' and ')}, which leaves a passage.`,
+  }
+}
+
 export function analysePassability(situations: Situation[], events: RoadEvent[]): PassabilityOutput {
   const byId = new Map<string, RoadEvent>()
   for (const e of events) if (!byId.has(e.id)) byId.set(e.id, e)
@@ -76,6 +178,8 @@ export function analysePassability(situations: Situation[], events: RoadEvent[])
   const findings: PassabilityFinding[] = []
   const records: Record<string, RecordPassability> = {}
   const referenceFindings: Finding[] = []
+  /** DQ-RW-003, one entry per record that shows the closed lanes; reported once every record is classified. */
+  const passage = new Map<string, PassageConflict>()
 
   for (const sit of situations) {
     const recs = bySituation.get(sit.id) ?? []
@@ -121,7 +225,20 @@ export function analysePassability(situations: Situation[], events: RoadEvent[])
       })
     }
 
-    for (const r of recs) records[r.id] = classifyRecord(r, sit, recs, byId, findings)
+    for (const r of recs) records[r.id] = classifyRecord(r, sit, recs, byId, findings, passage)
+  }
+  for (const conflict of passage.values()) {
+    findings.push(passageFinding(conflict))
+    // The record with the lane status is half of the contradiction, also when only a closure record states the passage.
+    const rec = records[conflict.c.id]
+    if (rec && rec.classification !== 'conflicting') {
+      rec.classification = 'conflicting'
+      rec.routingAction = 'manual_review'
+      for (const h of conflict.closures) {
+        const stated = passageStatements(h)
+        if (stated.length) rec.reasons.push(`The closure record ${h.id} states ${statedList(stated)}, which leaves a passage (DQ-RW-003).`)
+      }
+    }
   }
   return { findings, records, referenceFindings }
 }
@@ -151,6 +268,7 @@ function classifyRecord(
   recs: RoadEvent[],
   byId: Map<string, RoadEvent>,
   out: PassabilityFinding[],
+  passage: Map<string, PassageConflict>,
 ): RecordPassability {
   const reportedClosure = reportsFullClosure(r)
   const own = laneEvidenceOf(r.laneCodes)
@@ -170,9 +288,8 @@ function classifyRecord(
     const restriction = r.type === 'restriction'
     // forVehiclesWithCharacteristicsOf names those vehicles. A weight limit alone does not: it is read as
     // the vehicles, but the profile gives it no such meaning, so open lanes still contradict the closure.
-    const vehiclesNamed = !!r.vehicleScope?.sources.includes('forVehiclesWithCharacteristicsOf')
     if (restriction) reasons.push(`Restricted for vehicles with characteristics of ${characteristics(r)}.`)
-    if (restriction && vehiclesNamed) {
+    if (closureForNamedVehicles(r)) {
       // Open lanes do not contradict it: they stay open for the other vehicles.
       const ev: LaneEvidence = kinds.has('closure') ? 'closure' : evidenceSet[0]?.evidence ?? 'absent'
       reasons.push('Lane status is not compared with the restriction: lanes can stay open for other vehicles.')
@@ -293,6 +410,20 @@ function classifyRecord(
       return finish(r, 'conflicting', true, laneEvidence, 'manual_review', reasons)
     }
 
+    // DQ-RW-003: the closed lanes confirm the closure, but a passage is stated: by the closure record
+    // itself, or by each record that shows the closed lanes. If one of those states none, the closure
+    // stands on it and the passage is that record's own contradiction at most. The closed lanes of a
+    // closure for named vehicles are no evidence here: they can stay open for all other vehicles.
+    const closing = timely.filter((e) => e.evidence === 'closure' && !closureForNamedVehicles(e.c))
+    const ownPassage = passageStatements(r)
+    if (closing.length && (ownPassage.length || closing.every((e) => passageStatements(e.c).length))) {
+      reasons.push('Lane status confirms that all lanes are closed.')
+      for (const e of closing) notePassage(passage, sit.id, e.c, r)
+      const holders = new Set([...(ownPassage.length ? [r] : []), ...closing.map((e) => e.c).filter((c) => passageStatements(c).length)])
+      for (const h of holders) reasons.push(`${h === r ? 'The record' : `Cause record ${h.id}`} also states ${statedList(passageStatements(h))}, which leaves a passage (DQ-RW-003).`)
+      return finish(r, 'conflicting', true, 'closure', 'manual_review', reasons)
+    }
+
     const ev: LaneEvidence = timelyKinds.has('closure') ? 'closure' : timely[0]?.evidence ?? 'absent'
     if (ev === 'closure') reasons.push('Lane status confirms that all lanes are closed.')
     else if (ev === 'unknown') reasons.push('Lane status could not be interpreted, so it does not corroborate the closure claim.')
@@ -306,6 +437,13 @@ function classifyRecord(
   const ev = own.evidence !== 'absent' ? own.evidence : 'absent'
   if (ev === 'closure') {
     reasons.push('All driving lanes are closed according to the lane status (inferred, no explicit closure).')
+    const stated = passageStatements(r)
+    if (stated.length) {
+      // The same record leaves a passage open: lane status and passage cannot both be right.
+      notePassage(passage, sit.id, r)
+      reasons.push(`The record also states ${stated.map((s) => s.text).join(' and ')}, which leaves a passage (DQ-RW-003).`)
+      return finish(r, 'conflicting', false, ev, 'manual_review', reasons)
+    }
     return finish(r, scheduled(r) ? 'conditional' : 'closed', false, ev, 'manual_review', reasons)
   }
   if (r.type === 'restriction') {

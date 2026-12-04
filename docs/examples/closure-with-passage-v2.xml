@@ -1,0 +1,160 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Synthetic DATEX II v2 example following the German roadworks profile (MDM roadworks
+     profile 04-00-00): a closure whose cause closes all lanes but also states a residual road
+     width and a weight limit (EX-9), and the same closure without them (EX-10). Ids, places and
+     values are invented. Valid against the profile XSD. -->
+<d2LogicalModel xmlns="http://datex2.eu/schema/2/2_0"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" modelBaseVersion="2">
+  <exchange>
+    <supplierIdentification>
+      <country>de</country>
+      <nationalIdentifier>EXAMPLE</nationalIdentifier>
+    </supplierIdentification>
+  </exchange>
+  <payloadPublication xsi:type="SituationPublication" lang="de">
+    <publicationTime>2026-06-01T10:00:00+02:00</publicationTime>
+    <publicationCreator>
+      <country>de</country>
+      <nationalIdentifier>EXAMPLE</nationalIdentifier>
+    </publicationCreator>
+    <!-- All lanes are closed, yet 3.5 m of road stay open to vehicles up to 3.5 t. -->
+    <situation id="EX-9" version="1">
+      <headerInformation>
+        <confidentiality>noRestriction</confidentiality>
+        <informationStatus>real</informationStatus>
+      </headerInformation>
+      <situationRecord id="EX-9-W" version="1" xsi:type="ConstructionWorks">
+        <situationRecordCreationTime>2026-05-01T08:00:00+02:00</situationRecordCreationTime>
+        <situationRecordVersionTime>2026-05-01T08:00:00+02:00</situationRecordVersionTime>
+        <probabilityOfOccurrence>certain</probabilityOfOccurrence>
+        <validity>
+          <validityStatus>definedByValidityTimeSpec</validityStatus>
+          <validityTimeSpecification>
+            <overallStartTime>2026-06-08T21:00:00+02:00</overallStartTime>
+            <overallEndTime>2026-06-09T06:00:00+02:00</overallEndTime>
+          </validityTimeSpecification>
+        </validity>
+        <impact>
+          <capacityRemaining>0.0</capacityRemaining>
+          <numberOfLanesRestricted>1</numberOfLanesRestricted>
+          <originalNumberOfLanes>1</originalNumberOfLanes>
+          <residualRoadWidth>3.5</residualRoadWidth>
+          <impactExtension>
+            <impactExtended>
+              <laneStatusCoded>x2x</laneStatusCoded>
+              <laneRestriction>
+                <lane>allLanesCompleteCarriageway</lane>
+                <maxVehicleWeight>3.5</maxVehicleWeight>
+              </laneRestriction>
+            </impactExtended>
+          </impactExtension>
+        </impact>
+        <groupOfLocations xsi:type="Linear">
+          <linearExtension>
+            <linearExtended>
+              <gmlLineString>
+                <posList>52.14000 9.74000 52.14100 9.74200 52.14200 9.74400</posList>
+              </gmlLineString>
+            </linearExtended>
+          </linearExtension>
+        </groupOfLocations>
+        <actionPlanIdentifier>EX-9</actionPlanIdentifier>
+        <constructionWorkType>constructionWork</constructionWorkType>
+      </situationRecord>
+      <situationRecord id="EX-9-C" version="1" xsi:type="RoadOrCarriagewayOrLaneManagement">
+        <situationRecordCreationTime>2026-05-01T08:00:00+02:00</situationRecordCreationTime>
+        <situationRecordVersionTime>2026-05-01T08:00:00+02:00</situationRecordVersionTime>
+        <probabilityOfOccurrence>certain</probabilityOfOccurrence>
+        <validity>
+          <validityStatus>definedByValidityTimeSpec</validityStatus>
+          <validityTimeSpecification>
+            <overallStartTime>2026-06-08T21:00:00+02:00</overallStartTime>
+            <overallEndTime>2026-06-09T06:00:00+02:00</overallEndTime>
+          </validityTimeSpecification>
+        </validity>
+        <cause xsi:type="ManagedCause">
+          <managedCause targetClass="SituationRecord" id="EX-9-W" version="1"/>
+        </cause>
+        <groupOfLocations xsi:type="Linear">
+          <linearExtension>
+            <linearExtended>
+              <gmlLineString>
+                <posList>52.14000 9.74000 52.14100 9.74200 52.14200 9.74400</posList>
+              </gmlLineString>
+            </linearExtended>
+          </linearExtension>
+        </groupOfLocations>
+        <actionPlanIdentifier>EX-9</actionPlanIdentifier>
+        <complianceOption>mandatory</complianceOption>
+        <roadOrCarriagewayOrLaneManagementType>roadClosed</roadOrCarriagewayOrLaneManagementType>
+      </situationRecord>
+    </situation>
+    <!-- The same closure without a residual width or a weight limit: nothing contradicts it. -->
+    <situation id="EX-10" version="1">
+      <headerInformation>
+        <confidentiality>noRestriction</confidentiality>
+        <informationStatus>real</informationStatus>
+      </headerInformation>
+      <situationRecord id="EX-10-W" version="1" xsi:type="ConstructionWorks">
+        <situationRecordCreationTime>2026-05-01T08:00:00+02:00</situationRecordCreationTime>
+        <situationRecordVersionTime>2026-05-01T08:00:00+02:00</situationRecordVersionTime>
+        <probabilityOfOccurrence>certain</probabilityOfOccurrence>
+        <validity>
+          <validityStatus>definedByValidityTimeSpec</validityStatus>
+          <validityTimeSpecification>
+            <overallStartTime>2026-06-08T21:00:00+02:00</overallStartTime>
+            <overallEndTime>2026-06-09T06:00:00+02:00</overallEndTime>
+          </validityTimeSpecification>
+        </validity>
+        <impact>
+          <capacityRemaining>0.0</capacityRemaining>
+          <numberOfLanesRestricted>1</numberOfLanesRestricted>
+          <originalNumberOfLanes>1</originalNumberOfLanes>
+          <impactExtension>
+            <impactExtended>
+              <laneStatusCoded>x2x</laneStatusCoded>
+            </impactExtended>
+          </impactExtension>
+        </impact>
+        <groupOfLocations xsi:type="Linear">
+          <linearExtension>
+            <linearExtended>
+              <gmlLineString>
+                <posList>52.18000 9.78000 52.18100 9.78200 52.18200 9.78400</posList>
+              </gmlLineString>
+            </linearExtended>
+          </linearExtension>
+        </groupOfLocations>
+        <actionPlanIdentifier>EX-10</actionPlanIdentifier>
+        <constructionWorkType>constructionWork</constructionWorkType>
+      </situationRecord>
+      <situationRecord id="EX-10-C" version="1" xsi:type="RoadOrCarriagewayOrLaneManagement">
+        <situationRecordCreationTime>2026-05-01T08:00:00+02:00</situationRecordCreationTime>
+        <situationRecordVersionTime>2026-05-01T08:00:00+02:00</situationRecordVersionTime>
+        <probabilityOfOccurrence>certain</probabilityOfOccurrence>
+        <validity>
+          <validityStatus>definedByValidityTimeSpec</validityStatus>
+          <validityTimeSpecification>
+            <overallStartTime>2026-06-08T21:00:00+02:00</overallStartTime>
+            <overallEndTime>2026-06-09T06:00:00+02:00</overallEndTime>
+          </validityTimeSpecification>
+        </validity>
+        <cause xsi:type="ManagedCause">
+          <managedCause targetClass="SituationRecord" id="EX-10-W" version="1"/>
+        </cause>
+        <groupOfLocations xsi:type="Linear">
+          <linearExtension>
+            <linearExtended>
+              <gmlLineString>
+                <posList>52.18000 9.78000 52.18100 9.78200 52.18200 9.78400</posList>
+              </gmlLineString>
+            </linearExtended>
+          </linearExtension>
+        </groupOfLocations>
+        <actionPlanIdentifier>EX-10</actionPlanIdentifier>
+        <complianceOption>mandatory</complianceOption>
+        <roadOrCarriagewayOrLaneManagementType>roadClosed</roadOrCarriagewayOrLaneManagementType>
+      </situationRecord>
+    </situation>
+  </payloadPublication>
+</d2LogicalModel>

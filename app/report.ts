@@ -51,6 +51,7 @@ export const RULE_TITLE: Record<string, string> = {
   'LANE-003': 'More lanes restricted than exist',
   'DQ-RW-001': 'Possible incorrect road closure (stopping/parking only)',
   'DQ-RW-002': 'Closure vs. lanes open in both directions',
+  'DQ-RW-003': 'Closed lanes, but a passage is stated',
   'MDM-H01': 'Works record without lane status',
   'MDM-H02': 'Management record without cause link',
   'NDW-H01': 'AlertC location without gmlLineString',
