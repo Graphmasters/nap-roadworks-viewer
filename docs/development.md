@@ -31,8 +31,8 @@ result.rtti                       // RTTI 5-Star ceilings per use case and crite
 
 Other exports include `runChecks` (re-run with another profile), `extractText` (original XML of a
 record by character offsets), `summariseLaneCode`, `compareLanes`, `osmLaneAttributes`,
-`decodeOpenlr`, `assessRtti`, `matchEvent`, `limitedToVehicles` (a closure limited to some
-vehicles), and for validity `isActiveAt` (in force at an instant: `'yes'`, `'no'` or `'unknown'`),
+`decodeOpenlr`, `assessRtti`, `matchEvent`, `reportsFullClosure` (the record reports `roadClosed`
+or `carriagewayClosures`), and for validity `isActiveAt` (in force at an instant: `'yes'`, `'no'` or `'unknown'`),
 `mergedIntervals` and `validityOverlap`. The types `VehicleScope`, `ValidityInfo`, `ValidityPeriod`,
 `Recurrence`, `RoutingAction` and `Activity` describe them. See
 [`src/index.ts`](https://github.com/Graphmasters/nap-roadworks-viewer/blob/main/src/index.ts) for the
@@ -42,6 +42,21 @@ full list.
 
 Version 2.0 reads vehicle restrictions and validity periods. It changes the `RoadEvent` model and
 some results.
+
+**Record types**: `RestrictionType` gains `'restriction'` and `'laneRestriction'`, and `TypeBasis`
+gains `'vehicleScope'`, `'weightLimit'` and `'laneRestriction'`. A `switch` over `event.type` or
+`event.typeBasis` that handles every value no longer type-checks until it handles the new ones.
+
+| Record | 1.x `type` | 2.0 `type` |
+|---|---|---|
+| A closure for vehicles with certain characteristics (`forVehiclesWithCharacteristicsOf`, or a weight limit for the whole carriageway) | `fullClosure` | `restriction` (`typeBasis` `'vehicleScope'`) |
+| A weight limit for the whole carriageway, no closure and no closed lane | `roadworks` or `unknown` | `restriction` (`typeBasis` `'weightLimit'`) |
+| Only a weight or width limit for a single lane, or a width limit for the whole carriageway, no closure and no closed lane | `roadworks` or `unknown` | `laneRestriction` (`typeBasis` `'laneRestriction'`) |
+
+To ask whether a record is a restriction, use `event.type === 'restriction'`. `reportsFullClosure`
+still tells whether a record reports `roadClosed` or `carriagewayClosures`, a restriction with
+`typeBasis` `'vehicleScope'` included; a restriction with `typeBasis` `'weightLimit'` reports no
+closure. See [Record type](passability.md#record-type) for the order in which the type is derived.
 
 **Validity fields** are replaced by `RoadEvent.validity`:
 
@@ -60,7 +75,7 @@ some results.
 | 1.x | 2.0 |
 |---|---|
 | `event.vehicleCharacteristics` | `event.vehicleScope?.summary` (one line per selector or limit) |
-| | `event.vehicleScope?.limited`, `uninterpreted`, `vehicleTypes`, `loadTypes`, `criteria`, `laneRestrictions`, `carriagewayMaxWeight`, `residualHeight` |
+| | `event.vehicleScope?.limited`, `uninterpreted`, `selectors` (one line per selector with content), `vehicleTypes`, `loadTypes`, `criteria`, `laneRestrictions`, `carriagewayMaxWeight`, `residualHeight` |
 
 **Results that change:**
 
@@ -70,32 +85,55 @@ some results.
   `RecordPassability` and `PassabilityFinding`.
 - Records whose `validPeriod` entries only repeat the overall window or follow each other are no
   longer `conditional`: they become `closed` or `restricted` like any continuous record.
-- Closures limited to some vehicles move from `closed` or `conflicting` to `restricted` with
-  `block_for_vehicles` (or stay `conditional` when scheduled). They get no `DQ-RW-001` or
-  `DQ-RW-002`, and they no longer count as independent closure evidence in another record's
-  `DQ-RW-001`.
-- `VehicleScope.limited` is true for a `forVehiclesWithCharacteristicsOf` selector with content, or,
-  only on a closure, for a weight limit for the whole carriageway. On a record without a closure,
-  that weight is shown but limits nothing. To ask whether a closure is limited to vehicles, use
-  `limitedToVehicles(event)`. A selector whose content the viewer does not read (for example DATEX
-  II v3 `emissions`, or only extensions) still counts as a limit; `VehicleScope.uninterpreted` is
-  then true and the selector's summary line ends with "criteria not interpreted".
+- Restrictions with `forVehiclesWithCharacteristicsOf` move from `closed` or `conflicting` to
+  `restricted` with `block_for_vehicles` (or stay `conditional` when scheduled). They get no
+  `DQ-RW-001` or `DQ-RW-002`.
+- Restrictions that report a closure and have only a weight limit for the whole carriageway are
+  checked like any closure. When the lane status keeps all lanes open (or lanes open in both
+  directions), they get `DQ-RW-002` and are `conflicting`; with a cause that only bans stopping,
+  they get `DQ-RW-001`. When nothing contradicts them, they are `restricted` with
+  `block_for_vehicles` (`conditional` when scheduled).
+- Records with a weight limit for the whole carriageway and no closure or closed lane (`typeBasis`
+  `'weightLimit'`) move from `roadworks` or `unknown` types and from `passable` or `unknown`
+  classes to `restricted` with `block_for_vehicles` (`conditional` with `manual_review` when
+  scheduled). They claim no closure, so they get no `DQ-RW-001` or `DQ-RW-002`.
+- A record that closes lanes keeps its partial or full closure type. When it also has a weight limit
+  for the whole carriageway, a partial closure moves from `do_not_block` to `block_for_vehicles`
+  (`conditional` with `manual_review` when scheduled) and its reasons name the weight limit; a
+  full closure by lane status is judged on the lane status alone.
+- No restriction counts as independent closure evidence in another record's `DQ-RW-001`.
+- Lane restrictions are `restricted` with `do_not_block` (`conditional` when scheduled).
+- `VehicleScope.limited` is true for a `forVehiclesWithCharacteristicsOf` selector with content, or
+  for a weight limit for the whole carriageway, on any record. Only a closure, or a weight limit on
+  a record without a closure or closed lane, makes the record a restriction; any other record keeps
+  its type and shows a second badge. A selector whose
+  content the viewer does not read (for example DATEX II v3 `emissions`, or only extensions) still
+  counts; `VehicleScope.uninterpreted` is then true and the selector's summary line ends with
+  "criteria not interpreted".
 - `DQ-RW-001` compares the explicit `validPeriod` intervals of both records after the overall
   windows, so records whose periods do not intersect no longer get it. When the periods cannot be
   compared (either record has recurring times or exception periods, or a time is missing), the
   finding is kept and its assumptions say so. A closure whose stopping-ban causes never overlap
-  with it is judged on the lane evidence that is left: with none, it is `closed` with `block`, or
-  `conditional` with `manual_review` when it is scheduled (in 1.x a record with any period element
-  was `closed` with `manual_review` there); open lanes of another cause that overlaps can still
+  with it is judged on the lane evidence that is left: with none, it is `closed` with `block`
+  (`restricted` with `block_for_vehicles` for a restriction), or `conditional` with `manual_review`
+  when it is scheduled (in 1.x a record with any period element was `closed` with `manual_review`
+  there); open lanes of another cause that overlaps can still
   raise `DQ-RW-002`. The finding lists only the stopping-ban causes that overlap with the closure.
-- `DQ-RW-002` also fires when the lane status keeps all lanes open. Both findings ignore the open,
-  partly open or stopping-ban lanes of a cause record whose validity does not overlap with the
-  closure (overall windows or explicit periods); when the overlap cannot be decided, they still
-  count.
+- `DQ-RW-002` also fires when the lane status keeps all lanes open. Its evidence adds the line
+  "forVehiclesWithCharacteristicsOf names no vehicles: nothing limits the closure to some vehicles."
+  Both findings ignore the open, partly open or stopping-ban lanes of a cause record whose validity
+  does not overlap with the closure (overall windows or explicit periods); when the overlap cannot
+  be decided, they still count.
 - Both findings feed the terminology and correctness ceilings of the [RTTI indicators](rtti.md). The
   new `DQ-RW-002` cases, for example a closure with its own all-open lane status, can lower both
   ceilings. Findings that no longer fire (periods that do not intersect, causes that do not overlap,
-  closures for some vehicles) can raise them.
+  restrictions with `forVehiclesWithCharacteristicsOf`) can raise them. The use cases of the RTTI
+  indicators do not change: a restriction that is a closure (`typeBasis` `'vehicleScope'`) still
+  counts as a closure there, and neither a restriction from a weight limit (`'weightLimit'`) nor a
+  lane restriction changes anything.
+- The out-of-scope reason of the RTTI indicators for a partial closure without a roadworks cause now
+  reads "partial closure without a roadworks cause" (`rtti.outOfScope`, `rtti.notRated`). It said
+  "lane restriction" in 1.x, which is now a record type of its own.
 - `Recurrence.unresolved` lists restricting elements that are read but not evaluated:
   `recurringSpecialDay` and the DATEX II v3 `applicableInstanceOfDayWithinMonth` and
   `applicableCalenderWeekWithinMonth`. They make a record scheduled, and `isActiveAt` answers

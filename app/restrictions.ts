@@ -178,17 +178,42 @@ export function criterionRow(c: VehicleCriterion): ScopeRow {
 
 export const WEIGHT_NOTE = 'as published; profile unit: tonnes'
 
-/** Rows of the Restrictions block, in the order the vehicle selector, weight and clearance are read. */
-export function scopeRows(s: VehicleScope): ScopeRow[] {
+/** Lead-in shown above the vehicle characteristics of a restriction. */
+export const RESTRICTED_FOR = 'restricted for vehicles with characteristics of'
+
+/** Whether the feed names the vehicles in forVehiclesWithCharacteristicsOf (and not only through a weight limit). */
+export function vehiclesNamed(s: VehicleScope): boolean {
+  return s.sources.includes('forVehiclesWithCharacteristicsOf')
+}
+
+const carriagewayWeightRow = (s: VehicleScope): ScopeRow[] =>
+  s.carriagewayMaxWeight !== undefined
+    ? [{ label: 'Max weight, whole carriageway', value: `${s.carriagewayMaxWeight} (${WEIGHT_NOTE})`, source: 'impactExtended/laneRestriction' }]
+    : []
+
+/**
+ * The vehicle characteristics of the scope, in the order they are read: vehicle selector, then the
+ * weight limit for the whole carriageway, which no heavier vehicle may use. These rows go below
+ * {@link RESTRICTED_FOR}.
+ */
+export function characteristicRows(s: VehicleScope): ScopeRow[] {
   const rows: ScopeRow[] = []
   if (s.vehicleTypes.length) rows.push({ label: 'Vehicle types', value: s.vehicleTypes.join(', '), source: 'forVehiclesWithCharacteristicsOf' })
   if (s.loadTypes.length) rows.push({ label: 'Load type', value: s.loadTypes.join(', '), source: 'forVehiclesWithCharacteristicsOf' })
   rows.push(...s.criteria.map(criterionRow))
   if (s.uninterpreted) rows.push({ label: 'Vehicle criteria', value: 'not interpreted', source: 'forVehiclesWithCharacteristicsOf' })
-  if (s.carriagewayMaxWeight !== undefined)
-    rows.push({ label: 'Max weight, whole carriageway', value: `${s.carriagewayMaxWeight} (${WEIGHT_NOTE})`, source: 'impactExtended/laneRestriction' })
-  if (s.residualHeight !== undefined) rows.push({ label: 'Residual height', value: `${s.residualHeight} m`, source: 'residualHeight' })
+  rows.push(...carriagewayWeightRow(s))
   return rows
+}
+
+/** Rows that are not vehicle characteristics: the residual height, a clearance. */
+export function otherRows(s: VehicleScope): ScopeRow[] {
+  return s.residualHeight !== undefined ? [{ label: 'Residual height', value: `${s.residualHeight} m`, source: 'residualHeight' }] : []
+}
+
+/** All rows of the Restrictions block: the characteristics, then the other rows. */
+export function scopeRows(s: VehicleScope): ScopeRow[] {
+  return [...characteristicRows(s), ...otherRows(s)]
 }
 
 /** Vehicles involved in the event (a broken-down lorry): context, not a restriction. */
@@ -228,9 +253,57 @@ export function isRestrictionComment(c: { type?: string }): boolean {
   return !!c.type && RESTRICTION_COMMENTS.has(c.type)
 }
 
-/** Tooltip for the record list's `vehicles` tag. */
+/**
+ * Tooltip for the record list's `restriction` tag: the same characteristics as the inspector and the
+ * passability reason (the selector lines, and the whole-carriageway weight).
+ */
 export function scopeTooltip(s: VehicleScope | undefined): string | undefined {
-  return s?.summary.length ? s.summary.join('; ') : undefined
+  if (!s) return undefined
+  const lines = [...s.selectors, ...(s.carriagewayMaxWeight !== undefined ? [`whole carriageway: max weight ${s.carriagewayMaxWeight}`] : [])]
+  return lines.length ? `${RESTRICTED_FOR} ${lines.join('; ')}` : undefined
+}
+
+/** Whether an entry of `laneRestrictions` sets a weight or a width (the parser keeps no other entries). */
+const setsLimit = (l: LaneRestrictionInfo) => l.maxVehicleWeight !== undefined || l.minLaneWidth !== undefined
+
+/**
+ * Whether the record has a weight or width limit for a lane or for the whole carriageway
+ * (`laneRestriction`). It does not matter whether the limit makes the record a restriction. The
+ * residual height is a clearance and does not count.
+ */
+export function hasWeightOrWidthLimit(s: VehicleScope | undefined): boolean {
+  return !!s && s.laneRestrictions.some(setsLimit)
+}
+
+/** Tooltip for the record list's `limit` tag: the entries of the table under "Weight and width limits", one per lane. */
+export function limitTooltip(s: VehicleScope | undefined): string | undefined {
+  if (!s) return undefined
+  const parts = s.laneRestrictions.filter(setsLimit).map((l) => {
+    const where = l.lane === ALL_LANES ? 'whole carriageway' : l.lane
+    const limits = [l.maxVehicleWeight !== undefined ? `max weight ${l.maxVehicleWeight}` : '', l.minLaneWidth !== undefined ? `min width ${l.minLaneWidth} m` : '']
+    return `${where}: ${limits.filter(Boolean).join(', ')}`
+  })
+  return parts.length ? `Weight and width limits: ${parts.join('; ')}` : undefined
+}
+
+/** The options of the record list's Restriction select. */
+export type RestrictionFilter = 'any' | 'yes' | 'no' | 'limit'
+
+/**
+ * Whether the Restriction select keeps a record. `yes` keeps restrictions, `no` keeps every other
+ * record, and `limit` keeps records with a weight or width limit, restriction or not.
+ */
+export function restrictionFilterKeeps(filter: RestrictionFilter, isRestriction: boolean, hasLimit: boolean): boolean {
+  switch (filter) {
+    case 'yes':
+      return isRestriction
+    case 'no':
+      return !isRestriction
+    case 'limit':
+      return hasLimit
+    default:
+      return true
+  }
 }
 
 /**

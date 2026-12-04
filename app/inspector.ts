@@ -34,18 +34,23 @@ import { laneCategoryIcon } from './lane-icons'
 import {
   ACTIVITY_KIND,
   ACTIVITY_TEXT,
+  characteristicRows,
   exceptionText,
   intervalText,
   involvedVehicles,
   isRestrictionComment,
   laneRows,
+  otherRows,
   periodText,
+  RESTRICTED_FOR,
   SCHEDULE_TEXT,
   scopeRows,
   tabledRestrictions,
   timelineSegments,
   validityStatusText,
+  vehiclesNamed,
   WEIGHT_NOTE,
+  type ScopeRow,
 } from './restrictions'
 
 export type Tab = 'record' | 'qa' | 'xml' | 'lanes' | 'osm' | 'match'
@@ -166,7 +171,7 @@ function renderRecord(el: HTMLElement, r: AnalysisResult, e: RoadEvent) {
       'p',
       null,
       badge(TYPE_LABEL[e.type], `type-${e.type}`),
-      e.vehicleScope?.limited ? [' ', badge('vehicles only', 'warning')] : null,
+      e.vehicleScope?.limited && e.type !== 'restriction' ? [' ', badge('restriction', 'warning')] : null,
       ' ',
       p ? badge(PASS_LABEL[p.classification], `pass-${p.classification}`) : null,
     ),
@@ -174,7 +179,7 @@ function renderRecord(el: HTMLElement, r: AnalysisResult, e: RoadEvent) {
       ['Record id', [h('code', null, e.id), e.version ? ` v${e.version}` : '']],
       ['Situation', h('code', null, e.situationId)],
       ['Record type', [e.recordType, prov('DATEX II')]],
-      ['Type', [TYPE_LABEL[e.type], prov(`derived from ${{ managementType: 'management type', laneStatus: 'lane status', recordType: 'record type', none: 'nothing' }[e.typeBasis]}`)]],
+      ['Type', [TYPE_LABEL[e.type], prov(`derived from ${{ managementType: 'management type', vehicleScope: 'management type and vehicle scope', weightLimit: 'weight limit for the whole carriageway', laneStatus: 'lane status', laneRestriction: 'lane restriction', recordType: 'record type', none: 'nothing' }[e.typeBasis]}`)]],
       ['Management', e.managementTypes.length ? [e.managementTypes.join(', '), prov('DATEX II')] : undefined],
       ['Compliance', e.complianceOption],
       ['Cause', [e.causeType, e.causeRecordIds.length ? ` → ${e.causeRecordIds.join(', ')}` : ''].join('') || undefined],
@@ -216,9 +221,15 @@ function renderRestrictions(el: HTMLElement, e: RoadEvent, comments: RoadEvent['
   if (!s && !comments.length) return
   append(el, h('h3', null, 'Restrictions'))
   if (s) {
-    const scopeBadge = s.limited ? badge('Limited to vehicles', 'warning') : reportsFullClosure(e) ? badge('All traffic', 'muted') : null
-    if (scopeBadge) append(el, h('p', null, scopeBadge))
-    const rows: Array<[string, Child]> = scopeRows(s).map((r) => [r.label, [r.value, prov(r.source)]])
+    const row = (r: ScopeRow): [string, Child] => [r.label, [r.value, prov(r.source)]]
+    if (s.limited) {
+      // Only a closure needs a selector to say which vehicles it applies to; a weight limit alone is the profile's own way to restrict a road.
+      if (e.type === 'restriction' && e.typeBasis === 'vehicleScope' && !vehiclesNamed(s))
+        append(el, h('p', { class: 'warning scope-warning' }, 'forVehiclesWithCharacteristicsOf names no vehicles: they are read from the weight limit'))
+      // The lead-in heads only the vehicle characteristics; the other rows follow in their own list.
+      append(el, h('p', { class: 'restricted-for' }, RESTRICTED_FOR), dl(characteristicRows(s).map(row), 'kv restricted-list'))
+    } else if (reportsFullClosure(e)) append(el, h('p', null, badge('All traffic', 'muted')))
+    const rows: Array<[string, Child]> = (s.limited ? otherRows(s) : scopeRows(s)).map(row)
     for (const v of involvedVehicles(s)) rows.push(['Vehicles involved', [v, prov('vehicleCharacteristics')]])
     if (s.xmlPath) rows.push(['XML path', h('code', { class: 'wrap' }, s.xmlPath)])
     append(el, dl(rows))
@@ -229,6 +240,7 @@ function renderRestrictions(el: HTMLElement, e: RoadEvent, comments: RoadEvent['
       const body = laneRows(tabled).map((r) => h('tr', null, h('td', null, r.lane), h('td', null, r.maxWeight), h('td', null, r.minWidth)))
       append(
         el,
+        h('h4', { class: 'limits-title' }, 'Weight and width limits'),
         h('table', { class: 'tags lane-restrictions' }, h('thead', null, head), h('tbody', null, ...body)),
         h('p', { class: 'muted small' }, 'Weights ', WEIGHT_NOTE, '.', prov('impactExtended/laneRestriction')),
       )

@@ -1,7 +1,10 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- Synthetic DATEX II v2 example following the German roadworks profile (MDM roadworks
-     profile 04-00-00): a bridge closed for vehicles over 12 t, open for all other traffic. Ids,
-     places and values are invented. Valid against the profile XSD. -->
+<!-- Synthetic DATEX II v2 example following the German roadworks profiles (MDM roadworks
+     profiles 04-00-00 and 04-03-00): two bridges closed for heavy vehicles and open for all other
+     traffic. EX-5 gives only a weight limit for the whole carriageway. EX-6 also names the
+     vehicles in forVehiclesWithCharacteristicsOf, which only profile 04-03-00 has (vehicle type
+     and load type, no weight). Ids, places and values are invented. EX-5 is valid against both
+     profile XSDs; the whole file is valid against profile 04-03-00 only. -->
 <d2LogicalModel xmlns="http://datex2.eu/schema/2/2_0"
     xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" modelBaseVersion="2">
   <exchange>
@@ -16,7 +19,8 @@
       <country>de</country>
       <nationalIdentifier>EXAMPLE</nationalIdentifier>
     </publicationCreator>
-    <!-- A closure with a weight limit for the whole carriageway: closed for heavy vehicles only. -->
+    <!-- A closure with open lanes and only a weight limit for the whole carriageway: nothing
+         names the vehicles the closure applies to. -->
     <situation id="EX-5" version="1">
       <headerInformation>
         <confidentiality>noRestriction</confidentiality>
@@ -70,6 +74,58 @@
         </groupOfLocations>
         <actionPlanIdentifier>EX-5</actionPlanIdentifier>
         <complianceOption>mandatory</complianceOption>
+        <roadOrCarriagewayOrLaneManagementType>roadClosed</roadOrCarriagewayOrLaneManagementType>
+      </situationRecord>
+    </situation>
+    <!-- A closure with open lanes that names the vehicles it applies to (lorries), next to the weight limit. -->
+    <situation id="EX-6" version="1">
+      <headerInformation>
+        <confidentiality>noRestriction</confidentiality>
+        <informationStatus>real</informationStatus>
+      </headerInformation>
+      <situationRecord id="EX-6-C" version="1" xsi:type="RoadOrCarriagewayOrLaneManagement">
+        <situationRecordCreationTime>2026-05-01T08:00:00+02:00</situationRecordCreationTime>
+        <situationRecordVersionTime>2026-05-01T08:00:00+02:00</situationRecordVersionTime>
+        <probabilityOfOccurrence>certain</probabilityOfOccurrence>
+        <validity>
+          <validityStatus>definedByValidityTimeSpec</validityStatus>
+          <validityTimeSpecification>
+            <overallStartTime>2026-06-08T07:00:00+02:00</overallStartTime>
+            <overallEndTime>2026-06-26T17:00:00+02:00</overallEndTime>
+          </validityTimeSpecification>
+        </validity>
+        <impact>
+          <impactExtension>
+            <impactExtended>
+              <laneStatusCoded>uu2oo</laneStatusCoded>
+              <laneRestriction>
+                <lane>allLanesCompleteCarriageway</lane>
+                <maxVehicleWeight>12000.0</maxVehicleWeight>
+              </laneRestriction>
+            </impactExtended>
+          </impactExtension>
+        </impact>
+        <generalPublicComment>
+          <comment>
+            <values>
+              <value lang="en">Bridge closed for lorries over 12 t</value>
+            </values>
+          </comment>
+        </generalPublicComment>
+        <groupOfLocations xsi:type="Linear">
+          <linearExtension>
+            <linearExtended>
+              <gmlLineString>
+                <posList>52.07000 9.64000 52.07100 9.64200 52.07200 9.64400</posList>
+              </gmlLineString>
+            </linearExtended>
+          </linearExtension>
+        </groupOfLocations>
+        <actionPlanIdentifier>EX-6</actionPlanIdentifier>
+        <complianceOption>mandatory</complianceOption>
+        <forVehiclesWithCharacteristicsOf>
+          <vehicleType>lorry</vehicleType>
+        </forVehiclesWithCharacteristicsOf>
         <roadOrCarriagewayOrLaneManagementType>roadClosed</roadOrCarriagewayOrLaneManagementType>
       </situationRecord>
     </situation>

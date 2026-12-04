@@ -40,11 +40,12 @@ means and how a router could treat them:
   next to the OpenStreetMap lane layout of the matched road.
 - **Routing hint.** Classifies each record as passable, restricted, closed, conditional,
   conflicting or unknown, and derives a routing action: block, do not block, manual review, or
-  block for the vehicles a closure is limited to. It reads vehicle restrictions
-  (`forVehiclesWithCharacteristicsOf`, the weight limits of the German roadworks profiles) and
-  validity periods: a closure for heavy vehicles is blocked only for those vehicles, and a closure
-  that applies only at night is marked conditional for manual review instead of being blocked
-  outright. Both are still reported as full closures.
+  block for vehicles. It reads vehicle restrictions (`forVehiclesWithCharacteristicsOf`, the weight
+  limits of the German roadworks profiles) and validity periods. A closure for vehicles with
+  certain characteristics, or a weight limit for the whole carriageway, is a restriction, not a
+  full closure: it is blocked only for those vehicles. A weight or width limit on a single lane is
+  a lane restriction and is not blocked. A closure that applies only at night is marked
+  conditional for manual review instead of being blocked outright.
 - **RTTI 5-Star upper bounds.** For each criterion of the
   [TISA RTTI 5-Star Rating Specification](https://tisa.org/rtti-5-star-rating-specification/), the
   highest star level the file allows. This is an upper bound, not a rating.
@@ -140,11 +141,17 @@ documentation has the full list.
 - **Lanes.** OSM lane tags describe the usual layout and DATEX II a temporary one, so a difference
   is a hint, not an error. Direction mapping between DATEX II and OSM is not verified.
 - **Vehicle restrictions.** A weight limit for the whole carriageway next to a closure
-  (`roadClosed`, `carriagewayClosures`) is read as "closed for vehicles above the limit". The
-  German roadworks profiles do not document that combination; the reading comes from published
-  feeds that pair the two with a text such as "closed for vehicles over 12 t". Weights are shown as
-  published, because feeds mix tonnes and kilograms. See [Credits](#credits) for the code that was
-  considered to understand the profiles.
+  (`roadClosed`, `carriagewayClosures`) is read as a restriction for the vehicles above the limit.
+  The German roadworks profiles do not document that combination; the reading comes from published
+  feeds that pair the two with a text such as "closed for vehicles over 12 t". The weight does not
+  replace `forVehiclesWithCharacteristicsOf`: a closure whose lane status keeps all lanes open (or
+  lanes open in both directions) and that has no `forVehiclesWithCharacteristicsOf` gets
+  `DQ-RW-002`. On a record without a closure or a closed lane, that weight makes a restriction as
+  well, because no heavier vehicle can use the road; a partial closure keeps its type but is
+  blocked for those vehicles too. A weight or width limit on a single lane is
+  a lane restriction; it does not change a closure. Weights are shown as published, because feeds
+  mix tonnes and kilograms. See
+  [Credits](#credits) for the code that was considered to understand the profiles.
 - **Memory.** Files are streamed, but the 209 MB feed (16 MB gzipped) with 61,000 records needs
   several hundred MB of memory. XSD validation loads the whole document (at most 400 MB).
 
@@ -161,8 +168,8 @@ The documentation describes each step in detail, with tested XML examples:
   read.
 - **[Passability and contradictions](https://graphmasters.github.io/nap-roadworks-viewer/docs/passability/):** the classes and routing actions, and the
   contradiction checks `DQ-RW-001` (a closure whose cause only bans stopping or parking) and
-  `DQ-RW-002` (a closure whose lane status keeps lanes open), and how closures limited to some
-  vehicles and validity periods are read.
+  `DQ-RW-002` (a closure whose lane status keeps all lanes open, or lanes open in both directions),
+  and how restrictions, lane restrictions and validity periods are read.
 - **[RTTI 5-Star ceilings](https://graphmasters.github.io/nap-roadworks-viewer/docs/rtti/):** which criteria are checked in the file, what counts as a
   polyline and an unambiguous direction, and the assumptions behind the ceilings.
 
@@ -200,8 +207,8 @@ record by character offsets), `summariseLaneCode`, `compareLanes`, `osmLaneAttri
 `matchEvent`. See [`src/index.ts`](src/index.ts) for the full list.
 
 Upgrading from 1.x? Version 2.0 replaces `validFrom`, `validTo`, `validityStatus` and `hasPeriods`
-with `validity`, and `vehicleCharacteristics` with `vehicleScope`, and adds the routing action
-`block_for_vehicles`. See [Upgrading from 1.x to 2.0](https://graphmasters.github.io/nap-roadworks-viewer/docs/development/#upgrading-from-1x-to-20).
+with `validity`, and `vehicleCharacteristics` with `vehicleScope`, adds the routing action
+`block_for_vehicles` and the record types `restriction` and `laneRestriction`. See [Upgrading from 1.x to 2.0](https://graphmasters.github.io/nap-roadworks-viewer/docs/development/#upgrading-from-1x-to-20).
 
 ## Development
 

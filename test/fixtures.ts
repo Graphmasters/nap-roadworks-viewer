@@ -509,9 +509,10 @@ export function v2ClosureRec(id: string, posList: string, o: V2RecOptions & { ve
 }
 
 /**
- * Closure for heavy vehicles, invented: `roadClosed`, plain open lanes, and a weight limit
- * for the whole carriageway (published as 12000.0 next to a text like "over 12 t"). The lane entries
- * without a weight or width carry nothing and must be ignored.
+ * A restriction, invented: `roadClosed`, plain open lanes, and a weight limit for the whole
+ * carriageway (published as 12000.0 next to a text like "over 12 t"). The lane entries without a
+ * weight or width carry nothing and must be ignored. Without a vehicle selector, the open lanes
+ * contradict the closure (DQ-RW-002).
  */
 export const CARRIAGEWAY_WEIGHT_IMPACT = v2Impact(
   'uu2oo',

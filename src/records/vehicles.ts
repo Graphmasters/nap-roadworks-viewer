@@ -2,16 +2,18 @@
 // `forVehiclesWithCharacteristicsOf` selector (v2 and v3) and from the weight limits of the German
 // roadworks profiles (`impactExtended/laneRestriction`, `residualHeight`).
 //
-// A weight limit for the whole carriageway (`laneRestriction` with `allLanesCompleteCarriageway`)
-// next to a closure is read as "closed for vehicles above the limit". The profile schema documents
-// no such interaction; the reading comes from published feeds that pair the two with a text like
-// "closed for vehicles over 12 t". Weights are kept as published: the profile type is tonnes, some
-// feeds publish kilograms, so no unit is assumed.
+// A weight limit for the whole carriageway (`laneRestriction` with `allLanesCompleteCarriageway`) is
+// the profile's general restriction for the carriageway: the maximum weight of the vehicles allowed
+// on it, so every heavier vehicle is kept off the road. Next to a closure it is read as "closed for
+// vehicles above the limit". The profile schema documents no such interaction; that reading comes from
+// published feeds that pair the two with a text like "closed for vehicles over 12 t". Weights are kept
+// as published: the profile type is tonnes, some feeds publish kilograms, so no unit is assumed.
 
 import type { LaneRestrictionInfo, VehicleCriterion, VehicleScope } from '../model'
 import { descendants, textAt, walk, xmlPath, type XmlElement } from '../xml/tree'
 
-const ALL_LANES = 'allLanesCompleteCarriageway'
+/** `LaneEnum` value of a `laneRestriction` that applies to the whole carriageway, not to one lane. */
+export const ALL_LANES = 'allLanesCompleteCarriageway'
 
 /** Summary line for a selector that has content the viewer does not read (v3 `emissions`, extensions). */
 const NOT_INTERPRETED = 'criteria not interpreted'
@@ -84,22 +86,22 @@ function readCharacteristics(vc: XmlElement): Selector {
 
 /**
  * The vehicles a record applies to or is limited to, or undefined when it says nothing about them.
- * `reportsClosure`: the record reports a full closure, which a weight limit for the whole carriageway
- * then limits to the heavier vehicles.
+ * A weight limit for the whole carriageway limits the record to the vehicles up to that weight.
  */
-export function vehicleScopeOf(rec: XmlElement, basePath: string, reportsClosure: boolean): VehicleScope | undefined {
+export function vehicleScopeOf(rec: XmlElement, basePath: string): VehicleScope | undefined {
   const sources: VehicleScope['sources'] = []
   const vehicleTypes = new Set<string>()
   const loadTypes = new Set<string>()
   const criteria: VehicleCriterion[] = []
   const summary: string[] = []
+  const selectors: string[] = []
   let at: XmlElement | undefined
   let uninterpreted = false
 
   // The selector: the vehicles the record applies to (alternatives).
   for (const sel of descendants(rec, 'forVehiclesWithCharacteristicsOf')) {
     const s = readCharacteristics(sel)
-    // A selector with content the viewer cannot read still limits the record, to vehicles it does not know.
+    // A selector with content the viewer cannot read still restricts the record, for vehicles it does not know.
     if (!s.line && hasContent(sel)) {
       s.line = NOT_INTERPRETED
       s.unread = true
@@ -111,6 +113,7 @@ export function vehicleScopeOf(rec: XmlElement, basePath: string, reportsClosure
     s.loadTypes.forEach((x) => loadTypes.add(x))
     criteria.push(...s.criteria)
     summary.push(s.line)
+    selectors.push(s.line)
     at ??= sel
   }
   const limitedBySelector = sources.includes('forVehiclesWithCharacteristicsOf')
@@ -156,7 +159,7 @@ export function vehicleScopeOf(rec: XmlElement, basePath: string, reportsClosure
 
   if (!sources.length) return undefined
   return {
-    limited: limitedBySelector || (reportsClosure && carriagewayMaxWeight !== undefined),
+    limited: limitedBySelector || carriagewayMaxWeight !== undefined,
     ...(uninterpreted ? { uninterpreted } : {}),
     sources,
     vehicleTypes: [...vehicleTypes],
@@ -165,6 +168,7 @@ export function vehicleScopeOf(rec: XmlElement, basePath: string, reportsClosure
     laneRestrictions,
     carriagewayMaxWeight,
     residualHeight,
+    selectors,
     summary,
     xmlPath: at ? xmlPath(at, basePath) : undefined,
   }

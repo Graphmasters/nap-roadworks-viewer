@@ -72,18 +72,30 @@ error. The direction mapping between DATEX II and OSM is not verified.
   some feeds publish kilograms (`12000.0` next to a text that says 12 t). The viewer shows the number
   as published and assumes no unit.
 - **Closure plus weight limit is an inference.** A closure together with a weight limit for the whole
-  carriageway (`laneRestriction` with `allLanesCompleteCarriageway`) is read as "closed for vehicles
-  above the limit". The profile schema documents no such combination; the reading comes from
-  published feeds that pair the two with a text like "closed for vehicles over 12 t".
-- **Not every limit limits a closure.** A weight limit for a single lane, the residual height (the
-  largest height that can pass) and the vehicles involved in an incident are shown, but do not turn
-  a closure into a [closure for some vehicles](passability.md#closures-for-some-vehicles).
-- **Closure plus weight limit needs a closure.** The weight limit for the whole carriageway limits
-  only a record that reports a closure. Several such limits on one record: the smallest counts.
-- **Unread selectors still limit.** A `forVehiclesWithCharacteristicsOf` with content the viewer
-  does not read (for example DATEX II v3 `emissions`, or only extensions) still limits the record.
-  Its summary line ends with "criteria not interpreted", and the inspector shows the row "Vehicle
-  criteria: not interpreted".
+  carriageway (`laneRestriction` with `allLanesCompleteCarriageway`) is read as a
+  [restriction](passability.md#restrictions) for the vehicles above the limit. The profile schema
+  documents no such combination; the reading comes from published feeds that pair the two with a
+  text like "closed for vehicles over 12 t". The weight does not replace
+  `forVehiclesWithCharacteristicsOf`: when the lane status keeps all lanes open (or lanes open in both
+  directions), such a closure gets `DQ-RW-002`.
+- **Lane restrictions do not change a closure.** A weight or width limit for a single lane is a
+  [lane restriction](passability.md#lane-restrictions). It does not make a closure a restriction.
+  The residual height (the largest height that can pass) and the vehicles involved in an incident
+  are shown, but do not make a restriction either.
+- **A weight limit for the whole carriageway is a restriction, but a closed lane wins.** Without a
+  closure, the limit applies to every lane, so no heavier vehicle can use the road: the record is a
+  [restriction](passability.md#record-type). That reading rests on the profile's description of
+  `allLanesCompleteCarriageway` as a general restriction for the whole carriageway. A record that
+  already has a partial-closure management type or closes lanes keeps its type (a full closure
+  stays a full closure, a partial closure stays a partial closure); the weight is shown next to it
+  and the Restriction filter keeps the record. A partial closure with such a weight is still
+  blocked for the heavier vehicles, because the limit holds on the lanes that stay open. Several
+  such limits on one record: the smallest counts. A width limit for the whole carriageway is a lane
+  restriction.
+- **Unread selectors still count.** A `forVehiclesWithCharacteristicsOf` with content the viewer
+  does not read (for example DATEX II v3 `emissions`, or only extensions) still makes the closure a
+  restriction. Its summary line ends with "criteria not interpreted", and the inspector shows the
+  row "Vehicle criteria: not interpreted".
 - **Recurring times are not compared.** `DQ-RW-001`, and the test whether a cause's open lanes count
   for `DQ-RW-002`, compare the overall windows and the explicit periods of two records. Recurring
   times of day, recurring days, weeks or months, special days and exception periods are not

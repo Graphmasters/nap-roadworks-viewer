@@ -65,7 +65,15 @@ contradiction (`RTTI-DIR-02`); references that disagree make it ambiguous (`RTTI
   to `overallStartTime`: 24 h or more is planned. This boundary is the viewer's choice, not the spec's.
 - **FRC is unknown.** Direction is required on every record, although the spec asks for it on FRC 3–6
   only. Accuracy, correctness and completeness use the looser of the FRC 1–4 and FRC 5–6 thresholds.
-- **Out of scope** (listed, not rated): moving or mobile maintenance, lane restrictions without a
+- **Closures.** A situation is a road closure when one of its records closes the road or
+  carriageway: a full closure, or a [restriction](passability.md#restrictions) that is a closure (a
+  `roadClosed` or `carriagewayClosures` record for vehicles with certain characteristics). A weight
+  limit for the whole carriageway on a record without a closure is a restriction, but no closure
+  here, and neither is a [lane restriction](passability.md#lane-restrictions). The vehicle
+  classification criterion counts records that name vehicles in `forVehiclesWithCharacteristicsOf`
+  or `vehicleCharacteristics`, whatever their type; the weight limits of the German profiles do
+  not count, with or without a closure.
+- **Out of scope** (listed, not rated): moving or mobile maintenance, partial closures without a
   roadworks cause, other record types. Static speed limits (Table 13) come via TN-ITS, not in a
   situation publication.
 - **Capability checks.** Schedules and vehicle classes count once the feed uses them anywhere.

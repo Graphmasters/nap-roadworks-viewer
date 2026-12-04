@@ -34,12 +34,20 @@ Click it to select the record and open the right inspector tab. [Checks](checks.
 Every `situationRecord` appears in the list. Only visible rows are rendered, so feeds with 60,000+
 records stay fast. Filters:
 
-- **Record type** chips with counts, coloured as on the map.
+- **Record type** chips with counts, coloured as on the map: full closure, restriction, partial
+  closure, lane restrictions, roadworks and unknown (see [Record type](passability.md#record-type)).
 - **Passability**: passable, restricted, closed, conditional, conflicting, unknown (see
   [Passability and contradictions](passability.md)).
 - **Location**: on the map, not drawable, OpenLR present.
-- **Vehicle restriction**: any vehicles, limited to vehicles, all traffic (every record that is not
-  limited to vehicles; see [Closures for some vehicles](passability.md#closures-for-some-vehicles)).
+- **Restriction**: restriction or not, restriction, no restriction, weight or width limit.
+  *Restriction* keeps every [restriction](passability.md#restrictions) and any other record that is
+  limited to some vehicles: its `forVehiclesWithCharacteristicsOf` names vehicles, or it has a weight
+  limit for the whole carriageway (a partial closure, for example, keeps its type); *no restriction*
+  keeps all other records.
+  *Weight or width limit* keeps every record with a weight or width limit for a lane or for the
+  whole carriageway (`maxVehicleWeight` or `minLaneWidth` in a `laneRestriction`), whether the
+  record is a restriction, a lane restriction or has another type. The residual height does not
+  count.
 - **Validity**: any validity, continuous, scheduled (see
   [Continuous or scheduled](passability.md#continuous-or-scheduled)).
 - **active now**: records in force at the current time. The filter honours the validity periods,
@@ -53,10 +61,13 @@ records stay fast. Filters:
 - **Search** over id, situation id, road number and name, description, record type and management
   types.
 
-In the **Vehicle restriction** and **Validity** selects, each option except the "any …" one shows
-how many records it keeps.
-Rows carry small tags: **vehicles** for a record limited to some vehicles, **schedule** for a
-scheduled record. Hover a tag for details.
+In the **Restriction** and **Validity** selects, each option except the first one shows how many
+records it keeps. Rows carry small tags: **restriction** for a record the *restriction* option keeps,
+**limit** for a record the *weight or width limit* option keeps, **schedule** for a scheduled
+record. Hover a tag for details.
+
+The filters stay as you set them when you open another file, and the controls show them. Only the
+lane configuration chips are cleared, because the lane configurations differ from feed to feed.
 
 Keyboard: ↑ / ↓ move through the list, Esc clears the selection.
 
@@ -109,22 +120,32 @@ in the URL.
 
 ### Validity and restrictions
 
-The **Record** tab shows two blocks. A record limited to some vehicles also gets a **vehicles only**
-badge next to its type.
+The badge at the top of the **Record** tab shows the record type, for example **Restriction** or
+**Lane restrictions** ([Record type](passability.md#record-type)). A record that is not a restriction but
+is limited to some vehicles (`forVehiclesWithCharacteristicsOf` names vehicles, or it has a weight
+limit for the whole carriageway), for example roadworks with a vehicle selector, a partial closure,
+or a closure implied only by its lane status, gets a second badge, **restriction**. The tab then
+shows two blocks.
 
-**Restrictions** (when the record names vehicles or limits): a badge **Limited to vehicles** for a
-record limited to some vehicles, or **All traffic** for a record that reports a full closure and is
-not limited; then what the record says: vehicle types, load type, criteria such as gross weight with
-its operator and, in DATEX II v3, its weight type (for example `> 12 (maximumPermitted)`), the
-weight limit for the whole carriageway, the residual height, the vehicles involved, and a small
-table of lane limits (lane, maximum weight, minimum width). A vehicle selector with content the
-viewer does not read, for example DATEX II v3 `emissions`, adds the row "Vehicle criteria: not
-interpreted"; it still limits the record. The table leaves out a weight-only entry for the whole
-carriageway when it is the only entry with a whole-carriageway weight, because the row "Max weight,
-whole carriageway" already shows it; with several such weights, it lists all of them, because that
-row shows only the smallest. Weights are shown as published, without a unit
+**Restrictions** (when the record names vehicles or limits). For a
+[restriction](passability.md#restrictions), the block shows "restricted for vehicles with
+characteristics of" above the list of what the record says: vehicle types, load type, criteria such
+as gross weight with its operator and, in DATEX II v3, its weight type (for example
+`> 12 (maximumPermitted)`), and the weight limit for the whole carriageway. A restriction that
+reports a closure and has only that weight limit gets the hint
+**forVehiclesWithCharacteristicsOf names no vehicles** above that lead-in: they are read from the
+weight limit, which does not name them. A closure
+(`roadClosed`, `carriagewayClosures`) that is no restriction gets the badge **All traffic**. The block also shows the residual height and the
+vehicles involved. A vehicle selector with content the viewer does not read, for example DATEX II v3
+`emissions`, adds the row "Vehicle criteria: not interpreted"; the record is still a restriction.
+
+Under the sub-heading **Weight and width limits**, a small table lists the limits by lane (lane or
+whole carriageway, maximum weight, minimum width). The table leaves out a weight-only entry for the whole carriageway
+when it is the only entry with a whole-carriageway weight, because the row "Max weight, whole
+carriageway" already shows it; with several such weights, it lists all of them, because that row
+shows only the smallest. Weights are shown as published, without a unit
 ([why](limitations.md#vehicles-and-validity)). Comments of the type `heavyDutyTransportRestriction`
-or `additionalRestriction` appear here too.
+or `additionalRestriction` appear in the block too.
 
 **Validity**: the status in words, a badge **Continuous** or **Scheduled**, the overall window with
 its duration, the explicit periods (merged where they touch or overlap), recurring periods, and

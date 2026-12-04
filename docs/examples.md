@@ -10,7 +10,8 @@ classification, routing action, how each line is drawn and the findings named.
 |---|---|---|---|
 | [lane-closure-v2.xml](examples/lane-closure-v2.xml) | v2 | A lane closure in the German roadworks profile | valid against the MDM roadworks profile 04-00-00 |
 | [extended-lane-status-v2.xml](examples/extended-lane-status-v2.xml) | v2 | Cycle-path works and a closure that contradicts its cause, with `extendedLaneStatusCoded` | valid without its `extendedLaneStatusCoded` elements, which the profile does not define |
-| [vehicle-restricted-closure-v2.xml](examples/vehicle-restricted-closure-v2.xml) | v2 | A closure for vehicles over a weight limit, with two validity periods that follow each other | valid against the MDM roadworks profile 04-00-00 |
+| [vehicle-restricted-closure-v2.xml](examples/vehicle-restricted-closure-v2.xml) | v2 | Two restrictions for heavy vehicles with open lanes: one with only a weight limit (`DQ-RW-002`), one with `forVehiclesWithCharacteristicsOf`; validity periods that follow each other | `EX-5` valid against the MDM roadworks profiles 04-00-00 and 04-03-00; the whole file valid against 04-03-00, the profile with `forVehiclesWithCharacteristicsOf` |
+| [lane-restriction-v2.xml](examples/lane-restriction-v2.xml) | v2 | Roadworks with a weight limit: one for a single lane (a lane restriction) and one for the whole carriageway (a restriction) | valid against the MDM roadworks profile 04-00-00 |
 | [locations-v3.xml](examples/locations-v3.xml) | v3 | Three ways to locate a record: `gmlLineString`, `LinearElementByPoints`, OpenLR | valid against the DATEX II v3.5 schemas |
 
 The coordinates are invented, so the lines do not follow real roads, and road matching against
@@ -132,5 +133,6 @@ the 60 m offsets at each end, and marks it *approximate* (`LOC-002`). See [OpenL
   [Lanes](matching-lanes.md#lanes).
 - A closure whose cause only prohibits stopping (`DQ-RW-001`):
   [Passability and contradictions](passability.md#dq-rw-001-closure-that-contradicts-its-cause).
-- A closure for vehicles over a weight limit, and validity periods that are no schedule:
-  [Closures for some vehicles](passability.md#closures-for-some-vehicles).
+- Restrictions for heavy vehicles, with and without `forVehiclesWithCharacteristicsOf`, and
+  validity periods that are no schedule: [Restrictions](passability.md#restrictions).
+- A weight limit for one lane: [Lane restrictions](passability.md#lane-restrictions).

@@ -1,0 +1,103 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Synthetic DATEX II v2 example following the German roadworks profile (MDM roadworks
+     profile 04-00-00): roadworks that keep both lanes open, one with a weight limit on the left
+     lane, one with a weight limit for the whole carriageway. Ids, places and values are invented.
+     Valid against the profile XSD. -->
+<d2LogicalModel xmlns="http://datex2.eu/schema/2/2_0"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" modelBaseVersion="2">
+  <exchange>
+    <supplierIdentification>
+      <country>de</country>
+      <nationalIdentifier>EXAMPLE</nationalIdentifier>
+    </supplierIdentification>
+  </exchange>
+  <payloadPublication xsi:type="SituationPublication" lang="de">
+    <publicationTime>2026-06-01T10:00:00+02:00</publicationTime>
+    <publicationCreator>
+      <country>de</country>
+      <nationalIdentifier>EXAMPLE</nationalIdentifier>
+    </publicationCreator>
+    <!-- All lanes stay open; lane2 is for vehicles up to 3.5 t. -->
+    <situation id="EX-7" version="1">
+      <headerInformation>
+        <confidentiality>noRestriction</confidentiality>
+        <informationStatus>real</informationStatus>
+      </headerInformation>
+      <situationRecord id="EX-7-W" version="1" xsi:type="MaintenanceWorks">
+        <situationRecordCreationTime>2026-05-01T08:00:00+02:00</situationRecordCreationTime>
+        <situationRecordVersionTime>2026-05-01T08:00:00+02:00</situationRecordVersionTime>
+        <probabilityOfOccurrence>certain</probabilityOfOccurrence>
+        <validity>
+          <validityStatus>definedByValidityTimeSpec</validityStatus>
+          <validityTimeSpecification>
+            <overallStartTime>2026-06-08T07:00:00+02:00</overallStartTime>
+            <overallEndTime>2026-06-26T17:00:00+02:00</overallEndTime>
+          </validityTimeSpecification>
+        </validity>
+        <impact>
+          <impactExtension>
+            <impactExtended>
+              <laneStatusCoded>uu2oo</laneStatusCoded>
+              <laneRestriction>
+                <lane>lane2</lane>
+                <maxVehicleWeight>3.5</maxVehicleWeight>
+              </laneRestriction>
+            </impactExtended>
+          </impactExtension>
+        </impact>
+        <groupOfLocations xsi:type="Linear">
+          <linearExtension>
+            <linearExtended>
+              <gmlLineString>
+                <posList>52.08000 9.66000 52.08100 9.66200 52.08200 9.66400</posList>
+              </gmlLineString>
+            </linearExtended>
+          </linearExtension>
+        </groupOfLocations>
+        <actionPlanIdentifier>EX-7</actionPlanIdentifier>
+        <roadMaintenanceType>roadworks</roadMaintenanceType>
+      </situationRecord>
+    </situation>
+    <!-- All lanes stay open; no vehicle above 7.5 t may use the road. -->
+    <situation id="EX-8" version="1">
+      <headerInformation>
+        <confidentiality>noRestriction</confidentiality>
+        <informationStatus>real</informationStatus>
+      </headerInformation>
+      <situationRecord id="EX-8-W" version="1" xsi:type="MaintenanceWorks">
+        <situationRecordCreationTime>2026-05-01T08:00:00+02:00</situationRecordCreationTime>
+        <situationRecordVersionTime>2026-05-01T08:00:00+02:00</situationRecordVersionTime>
+        <probabilityOfOccurrence>certain</probabilityOfOccurrence>
+        <validity>
+          <validityStatus>definedByValidityTimeSpec</validityStatus>
+          <validityTimeSpecification>
+            <overallStartTime>2026-07-06T07:00:00+02:00</overallStartTime>
+            <overallEndTime>2026-07-24T17:00:00+02:00</overallEndTime>
+          </validityTimeSpecification>
+        </validity>
+        <impact>
+          <impactExtension>
+            <impactExtended>
+              <laneStatusCoded>uu2oo</laneStatusCoded>
+              <laneRestriction>
+                <lane>allLanesCompleteCarriageway</lane>
+                <maxVehicleWeight>7.5</maxVehicleWeight>
+              </laneRestriction>
+            </impactExtended>
+          </impactExtension>
+        </impact>
+        <groupOfLocations xsi:type="Linear">
+          <linearExtension>
+            <linearExtended>
+              <gmlLineString>
+                <posList>52.12000 9.70000 52.12100 9.70200 52.12200 9.70400</posList>
+              </gmlLineString>
+            </linearExtended>
+          </linearExtension>
+        </groupOfLocations>
+        <actionPlanIdentifier>EX-8</actionPlanIdentifier>
+        <roadMaintenanceType>roadworks</roadMaintenanceType>
+      </situationRecord>
+    </situation>
+  </payloadPublication>
+</d2LogicalModel>

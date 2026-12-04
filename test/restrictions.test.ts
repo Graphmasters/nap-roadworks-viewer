@@ -2,23 +2,31 @@ import { describe, expect, it } from 'vitest'
 import type { ValidityInfo, ValidityPeriod, VehicleScope } from '../src/index'
 import {
   ACTIVITY_TEXT,
+  characteristicRows,
   daysText,
   durationText,
   exceptionText,
+  hasWeightOrWidthLimit,
   intervalText,
   involvedVehicles,
   isRestrictionComment,
   laneRows,
+  limitTooltip,
   monthsText,
   operatorSymbol,
+  otherRows,
   periodText,
   recurrenceText,
   recurringText,
+  RESTRICTED_FOR,
+  restrictionFilterKeeps,
+  type RestrictionFilter,
   scopeRows,
   scopeTooltip,
   tabledRestrictions,
   timelineSegments,
   validityStatusText,
+  vehiclesNamed,
   weeksText,
 } from '../app/restrictions'
 
@@ -29,7 +37,7 @@ function period(p: Partial<ValidityPeriod>): ValidityPeriod {
 }
 
 function scope(s: Partial<VehicleScope>): VehicleScope {
-  return { limited: false, sources: [], vehicleTypes: [], loadTypes: [], criteria: [], laneRestrictions: [], summary: [], ...s }
+  return { limited: false, sources: [], vehicleTypes: [], loadTypes: [], criteria: [], laneRestrictions: [], selectors: [], summary: [], ...s }
 }
 
 describe('durationText', () => {
@@ -190,6 +198,37 @@ describe('vehicle scope', () => {
     ])
   })
 
+  it('splits the rows into vehicle characteristics and other rows', () => {
+    const s = scope({
+      limited: true,
+      vehicleTypes: ['lorry'],
+      criteria: [{ name: 'grossVehicleWeight', operator: 'greaterThan', value: '12' }],
+      uninterpreted: true,
+      carriagewayMaxWeight: 12000,
+      residualHeight: 4.1,
+    })
+    expect(characteristicRows(s).map((r) => r.label)).toEqual(['Vehicle types', 'Gross weight', 'Vehicle criteria', 'Max weight, whole carriageway'])
+    expect(otherRows(s)).toEqual([{ label: 'Residual height', value: '4.1 m', source: 'residualHeight' }])
+    expect(scopeRows(s)).toEqual([...characteristicRows(s), ...otherRows(s)])
+    // A closure for all traffic with a residual height has no characteristics.
+    const height = scope({ residualHeight: 3.8 })
+    expect(characteristicRows(height)).toEqual([])
+    expect(otherRows(height).map((r) => r.label)).toEqual(['Residual height'])
+    expect(otherRows(scope({}))).toEqual([])
+  })
+
+  it('tells whether forVehiclesWithCharacteristicsOf names the vehicles', () => {
+    expect(vehiclesNamed(scope({ limited: true, sources: ['forVehiclesWithCharacteristicsOf'], vehicleTypes: ['lorry'] }))).toBe(true)
+    expect(vehiclesNamed(scope({ limited: true, sources: ['forVehiclesWithCharacteristicsOf', 'laneRestriction'], carriagewayMaxWeight: 12 }))).toBe(true)
+    // The type comes only from a weight limit for the whole carriageway.
+    expect(vehiclesNamed(scope({ limited: true, sources: ['laneRestriction'], carriagewayMaxWeight: 12 }))).toBe(false)
+    expect(vehiclesNamed(scope({}))).toBe(false)
+  })
+
+  it('uses the restriction wording for the lead-in', () => {
+    expect(RESTRICTED_FOR).toBe('restricted for vehicles with characteristics of')
+  })
+
   it('writes lane rows and names the whole carriageway', () => {
     expect(
       laneRows([
@@ -203,11 +242,78 @@ describe('vehicle scope', () => {
   })
 
   it('separates involved vehicles from restrictions', () => {
-    const s = scope({ summary: ['lorry', 'involved: lorry; load hazardousMaterials'] })
+    const s = scope({ selectors: ['lorry'], summary: ['lorry', 'involved: lorry; load hazardousMaterials'] })
     expect(involvedVehicles(s)).toEqual(['lorry; load hazardousMaterials'])
     expect(scopeRows(s)).toEqual([])
-    expect(scopeTooltip(s)).toBe('lorry; involved: lorry; load hazardousMaterials')
+    // The tooltip names the characteristics the restriction is for, not the vehicles involved.
+    expect(scopeTooltip(s)).toBe('restricted for vehicles with characteristics of lorry')
     expect(scopeTooltip(scope({}))).toBeUndefined()
+  })
+
+  it('gives the tag tooltip the same characteristics as the inspector and the reason', () => {
+    const s = scope({
+      limited: true,
+      selectors: ['lorry; grossVehicleWeight > 12'],
+      laneRestrictions: [{ lane: 'lane1', maxVehicleWeight: 3.5 }],
+      carriagewayMaxWeight: 7.5,
+      residualHeight: 3.8,
+      summary: ['lorry; grossVehicleWeight > 12', 'involved: car', 'lane1: max weight 3.5', 'whole carriageway: max weight 7.5', 'residual height 3.8 m'],
+    })
+    expect(scopeTooltip(s)).toBe('restricted for vehicles with characteristics of lorry; grossVehicleWeight > 12; whole carriageway: max weight 7.5')
+    // A weight limit alone is a characteristic too: no heavier vehicle may use the carriageway.
+    expect(scopeTooltip(scope({ limited: true, carriagewayMaxWeight: 7.5 }))).toBe('restricted for vehicles with characteristics of whole carriageway: max weight 7.5')
+  })
+
+  it('lists the whole-carriageway weight with the vehicle characteristics and the residual height apart', () => {
+    const s = scope({ limited: true, vehicleTypes: ['lorry'], carriagewayMaxWeight: 12000, residualHeight: 4.1 })
+    expect(characteristicRows(s).map((r) => r.label)).toEqual(['Vehicle types', 'Max weight, whole carriageway'])
+    expect(otherRows(s).map((r) => r.label)).toEqual(['Residual height'])
+  })
+
+  it('tells whether a record has a weight or width limit, restriction or not', () => {
+    const lane1 = { lane: 'lane1', maxVehicleWeight: 3.5 }
+    const whole = { lane: 'allLanesCompleteCarriageway', maxVehicleWeight: 12000 }
+    const width = { lane: 'allLanesCompleteCarriageway', minLaneWidth: 3.25 }
+    expect(hasWeightOrWidthLimit(scope({ laneRestrictions: [lane1] }))).toBe(true)
+    expect(hasWeightOrWidthLimit(scope({ laneRestrictions: [width] }))).toBe(true)
+    expect(hasWeightOrWidthLimit(scope({ limited: true, carriagewayMaxWeight: 12000, laneRestrictions: [whole] }))).toBe(true)
+    // Not a limit: a selector, a residual height, the vehicles involved, an entry that sets neither, no scope at all.
+    expect(hasWeightOrWidthLimit(scope({ limited: true, selectors: ['lorry'], sources: ['forVehiclesWithCharacteristicsOf'] }))).toBe(false)
+    expect(hasWeightOrWidthLimit(scope({ residualHeight: 3.8, sources: ['residualHeight'] }))).toBe(false)
+    expect(hasWeightOrWidthLimit(scope({ laneRestrictions: [{ lane: 'lane1' }] }))).toBe(false)
+    expect(hasWeightOrWidthLimit(scope({}))).toBe(false)
+    expect(hasWeightOrWidthLimit(undefined)).toBe(false)
+  })
+
+  it('words the tooltip of the limit tag like the table of weight and width limits', () => {
+    const s = scope({
+      laneRestrictions: [
+        { lane: 'allLanesCompleteCarriageway', maxVehicleWeight: 3.5 },
+        { lane: 'lane2', maxVehicleWeight: 7.5, minLaneWidth: 2.75 },
+        { lane: 'lane3', minLaneWidth: 3 },
+        { lane: 'lane4' },
+      ],
+    })
+    // One entry per lane; an entry that sets neither is left out.
+    expect(limitTooltip(s)).toBe('Weight and width limits: whole carriageway: max weight 3.5; lane2: max weight 7.5, min width 2.75 m; lane3: min width 3 m')
+    expect(limitTooltip(scope({ laneRestrictions: [{ lane: 'lane1' }] }))).toBeUndefined()
+    expect(limitTooltip(scope({}))).toBeUndefined()
+    expect(limitTooltip(undefined)).toBeUndefined()
+  })
+
+  it('keeps the records the Restriction select asks for', () => {
+    // restriction × limit: a plain record, a restriction without a limit, a lane limit, a weight-limit restriction.
+    const cases: Array<[boolean, boolean]> = [
+      [false, false],
+      [true, false],
+      [false, true],
+      [true, true],
+    ]
+    const kept = (filter: RestrictionFilter) => cases.map(([restriction, limit]) => restrictionFilterKeeps(filter, restriction, limit))
+    expect(kept('any')).toEqual([true, true, true, true])
+    expect(kept('yes')).toEqual([false, true, false, true])
+    expect(kept('no')).toEqual([true, false, true, false])
+    expect(kept('limit')).toEqual([false, false, true, true])
   })
 
   it('shows the weight type of a criterion next to its value', () => {

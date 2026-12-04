@@ -241,7 +241,13 @@ function normaliseRecord(
   let type: RestrictionType = 'unknown'
   let typeBasis: TypeBasis = 'none'
   const lanes = laneEvidenceOf(laneCodes)
-  if (managementTypes.some((t) => FULL_CLOSURE_TYPES.has(t))) {
+  const reportsClosure = managementTypes.some((t) => FULL_CLOSURE_TYPES.has(t))
+  const vehicleScope = vehicleScopeOf(rec, basePath)
+  if (reportsClosure && vehicleScope?.limited) {
+    // A closure that applies to vehicles with certain characteristics is a restriction, not a full closure.
+    type = 'restriction'
+    typeBasis = 'vehicleScope'
+  } else if (reportsClosure) {
     type = 'fullClosure'
     typeBasis = 'managementType'
   } else if (managementTypes.some((t) => PARTIAL_CLOSURE_TYPES.has(t))) {
@@ -253,6 +259,16 @@ function normaliseRecord(
   } else if (lanes.evidence === 'partial') {
     type = 'partialClosure'
     typeBasis = 'laneStatus'
+  } else if (vehicleScope?.carriagewayMaxWeight !== undefined) {
+    // A weight limit for the whole carriageway (allLanesCompleteCarriageway) applies to every lane, so no
+    // heavier vehicle can use the road: a restriction, although no closure is reported and no lane is closed.
+    type = 'restriction'
+    typeBasis = 'weightLimit'
+  } else if (vehicleScope?.laneRestrictions.length) {
+    // Any other weight or width limit: one for a single lane (lane1, hardShoulder, ...), or a width for
+    // the whole carriageway. The other lanes stay open to every vehicle; no closure of any kind.
+    type = 'laneRestriction'
+    typeBasis = 'laneRestriction'
   } else if (recordType && WORKS_RECORD_TYPES.has(recordType)) {
     type = 'roadworks'
     typeBasis = 'recordType'
@@ -319,7 +335,7 @@ function normaliseRecord(
     speedManagementTypes: textsOf(rec, 'speedManagementType'),
     temporarySpeedLimit: num(deepestText(rec, 'temporarySpeedLimit')),
     generalNetworkManagementTypes: textsOf(rec, 'generalNetworkManagementType'),
-    vehicleScope: vehicleScopeOf(rec, basePath, managementTypes.some((t) => FULL_CLOSURE_TYPES.has(t))),
+    vehicleScope,
     lengthAffected: num(deepestText(location, 'lengthAffected')),
     directionRelative: deepestText(location, 'directionRelativeOnLinearSection'),
     directionBound: deepestText(location, 'directionBoundOnLinearSection'),

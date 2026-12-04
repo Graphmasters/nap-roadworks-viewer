@@ -13,10 +13,12 @@ import type {
   RecordPassability,
   RoadEvent,
   Situation,
+  VehicleScope,
 } from '../model'
 import { linesOf, matchEvent } from '../matching/score'
 import { FULL_CLOSURE_TYPES } from '../records/normalise'
 import { validityOverlap } from '../records/validity'
+import { ALL_LANES } from '../records/vehicles'
 
 /** True when the two records' lines cover the same road section (at least half of `a`). */
 function sameSection(a: RoadEvent, b: RoadEvent): boolean {
@@ -42,16 +44,20 @@ const LANE_EVIDENCE_TEXT: Record<LaneEvidence, string> = {
   unknown: 'lane status could not be interpreted',
 }
 
+/** Evidence lead-in for a closure without a `forVehiclesWithCharacteristicsOf` selector that has content (absent or empty). */
+const NO_VEHICLES_NAMED = 'forVehiclesWithCharacteristicsOf names no vehicles'
+
+/** What a closure with a weight limit and no selector with content says about its vehicles (reasons and evidence). */
+const WEIGHT_ALONE = `${NO_VEHICLES_NAMED}: the weight limit alone does not say which vehicles the closure applies to.`
+
+/** Assumption for a restriction whose type comes only from a weight limit for the whole carriageway. */
+const WEIGHT_LIMIT_ASSUMPTION = 'The weight limit is read as the vehicles the closure applies to; it does not replace forVehiclesWithCharacteristicsOf.'
+
 /** Whether the validity of two records overlaps (explicit periods are compared, recurring ones are not). */
 const overlap = (a: RoadEvent, b: RoadEvent) => validityOverlap(a.validity, b.validity)
 
 export function reportsFullClosure(e: RoadEvent): boolean {
   return e.managementTypes.some((t) => FULL_CLOSURE_TYPES.has(t))
-}
-
-/** A reported closure that the record limits to some vehicles (a vehicle selector or a carriageway weight limit). */
-export function limitedToVehicles(e: RoadEvent): boolean {
-  return reportsFullClosure(e) && !!e.vehicleScope?.limited
 }
 
 /** True when the record is in force only at certain times (periods, recurring times, exceptions). */
@@ -160,15 +166,20 @@ function classifyRecord(
     const kinds = new Set(evidenceSet.map((e) => e.evidence))
     reasons.push(`Reports ${r.managementTypes.filter((t) => FULL_CLOSURE_TYPES.has(t)).join(', ')}.`)
 
-    // A closure limited to some vehicles does not contradict open lanes: they stay open for the others.
-    if (limitedToVehicles(r)) {
+    // A restriction: the closure applies only to vehicles with certain characteristics.
+    const restriction = r.type === 'restriction'
+    // forVehiclesWithCharacteristicsOf names those vehicles. A weight limit alone does not: it is read as
+    // the vehicles, but the profile gives it no such meaning, so open lanes still contradict the closure.
+    const vehiclesNamed = !!r.vehicleScope?.sources.includes('forVehiclesWithCharacteristicsOf')
+    if (restriction) reasons.push(`Restricted for vehicles with characteristics of ${characteristics(r)}.`)
+    if (restriction && vehiclesNamed) {
+      // Open lanes do not contradict it: they stay open for the other vehicles.
       const ev: LaneEvidence = kinds.has('closure') ? 'closure' : evidenceSet[0]?.evidence ?? 'absent'
-      reasons.push(`The closure is limited to some vehicles (${r.vehicleScope!.summary.join('; ')}).`)
-      reasons.push('Lane status is not compared with the closure: lanes can stay open for other vehicles.')
-      return scheduled(r)
-        ? finish(r, 'conditional', true, ev, 'manual_review', reasons)
-        : finish(r, 'restricted', true, ev, 'block_for_vehicles', reasons)
+      reasons.push('Lane status is not compared with the restriction: lanes can stay open for other vehicles.')
+      const [classification, routingAction] = closureOutcome(r)
+      return finish(r, classification, true, ev, routingAction, reasons)
     }
+    if (restriction) reasons.push(WEIGHT_ALONE)
 
     // Open, partly open or stopping-ban lanes of a cause record that does not overlap in time with the
     // closure say nothing about it, for DQ-RW-001 as well as DQ-RW-002. The closure's own lane status
@@ -184,8 +195,8 @@ function classifyRecord(
         (o) =>
           o !== r &&
           !r.causeRecordIds.includes(o.id) &&
-          // A closure limited to some vehicles does not corroborate a closure for all traffic.
-          !limitedToVehicles(o) &&
+          // A restriction does not corroborate a closure for all traffic.
+          o.type !== 'restriction' &&
           overlap(r, o) !== 'no' &&
           sameSection(r, o) &&
           (laneEvidenceOf(o.laneCodes).evidence === 'closure' || (reportsFullClosure(o) && o.causeRecordIds.some((id) => laneEvidenceOf(byId.get(id)?.laneCodes ?? []).evidence === 'closure'))),
@@ -209,7 +220,9 @@ function classifyRecord(
             recordId: r.id,
             xmlPath: r.xmlPath,
             rawValue: r.managementTypes.join(', '),
-            interpretation: 'Record claims a full closure (driving prohibition).',
+            interpretation: restriction
+              ? `Record claims a closure with a weight limit (driving prohibition). ${WEIGHT_ALONE}`
+              : 'Record claims a full closure (driving prohibition).',
           },
           ...linked.map((e) => ({
             recordId: e.c.id,
@@ -220,10 +233,11 @@ function classifyRecord(
         ],
         routingAction: 'manual_review',
         assumptions,
-        message: independent.length
-          ? 'Possible incorrect road closure: the linked record indicates only a stopping/parking prohibition. Other records in the situation report a closure, so this needs review rather than correction.'
-          : 'Possible incorrect road closure: the linked record indicates only a stopping/parking prohibition.',
+        message: `Possible incorrect ${restriction ? 'closure with a weight limit' : 'road closure'}: the linked record indicates only a stopping/parking prohibition.${
+          independent.length ? ' Other records in the situation report a closure, so this needs review rather than correction.' : ''
+        }`,
       }
+      if (restriction) f.assumptions.push(WEIGHT_LIMIT_ASSUMPTION)
       if (independent.length) f.assumptions.push(`Independent closure evidence in: ${independent.map((o) => o.id).join(', ')}.`)
       out.push(f)
       reasons.push('Conflicts with linked lane status (DQ-RW-001).')
@@ -236,7 +250,8 @@ function classifyRecord(
       const sides = partial && timely.filter((e) => e.evidence === 'partial').every((e) => e.summary && oneSideFullyClosed(e.summary))
       if (sides) {
         reasons.push('Lane status closes every lane of one direction: read as a one-direction closure.')
-        return finish(r, scheduled(r) ? 'conditional' : 'closed', true, 'partial', blockUnlessScheduled(r), reasons)
+        const [classification, routingAction] = closureOutcome(r)
+        return finish(r, classification, true, 'partial', routingAction, reasons)
       }
       const laneEvidence: LaneEvidence = partial ? 'partial' : 'open'
       out.push({
@@ -247,17 +262,32 @@ function classifyRecord(
         reportedClosure: true,
         laneEvidence,
         severity: 'warning',
-        evidence: timely.map((e) => ({
-          recordId: e.c.id,
-          xmlPath: e.c.xmlPath,
-          rawValue: e.code,
-          interpretation: `Lane status: ${LANE_EVIDENCE_TEXT[e.evidence]}${describeCounts(e.summary)}.`,
-        })),
+        evidence: [
+          ...timely.map((e) => ({
+            recordId: e.c.id,
+            xmlPath: e.c.xmlPath,
+            rawValue: e.code,
+            interpretation: `Lane status: ${LANE_EVIDENCE_TEXT[e.evidence]}${describeCounts(e.summary)}.`,
+          })),
+          {
+            recordId: r.id,
+            xmlPath: r.xmlPath,
+            rawValue: r.managementTypes.filter((t) => FULL_CLOSURE_TYPES.has(t)).join(', '),
+            interpretation: restriction
+              ? WEIGHT_ALONE
+              : `${NO_VEHICLES_NAMED}: nothing limits the closure to some vehicles.`,
+          },
+        ],
         routingAction: 'manual_review',
-        assumptions: ['The closure and the lane status are assumed to describe the same section and time.'],
-        message: partial
-          ? 'Full closure reported, but the linked lane status keeps lanes in both directions open.'
-          : 'Full closure reported, but the linked lane status keeps all lanes open.',
+        assumptions: [
+          'The closure and the lane status are assumed to describe the same section and time.',
+          ...(restriction ? [WEIGHT_LIMIT_ASSUMPTION] : []),
+        ],
+        message: restriction
+          ? `Closure with a weight limit reported, but the linked lane status keeps ${partial ? 'lanes in both directions' : 'all lanes'} open and forVehiclesWithCharacteristicsOf does not name the vehicles.`
+          : partial
+            ? 'Full closure reported, but the linked lane status keeps lanes in both directions open.'
+            : 'Full closure reported, but the linked lane status keeps all lanes open.',
       })
       reasons.push(partial ? 'Lane status leaves lanes open in both directions (DQ-RW-002).' : 'Lane status keeps all lanes open (DQ-RW-002).')
       return finish(r, 'conflicting', true, laneEvidence, 'manual_review', reasons)
@@ -268,7 +298,8 @@ function classifyRecord(
     else if (ev === 'unknown') reasons.push('Lane status could not be interpreted, so it does not corroborate the closure claim.')
     else if (timely.length < evidenceSet.length) reasons.push('Linked lane status does not overlap in time with the closure.')
     else reasons.push('No lane status available to corroborate the closure claim.')
-    return finish(r, scheduled(r) ? 'conditional' : 'closed', true, ev, blockUnlessScheduled(r), reasons)
+    const [classification, routingAction] = closureOutcome(r)
+    return finish(r, classification, true, ev, routingAction, reasons)
   }
 
   // No explicit closure claim: classify by lane evidence.
@@ -277,8 +308,31 @@ function classifyRecord(
     reasons.push('All driving lanes are closed according to the lane status (inferred, no explicit closure).')
     return finish(r, scheduled(r) ? 'conditional' : 'closed', false, ev, 'manual_review', reasons)
   }
-  if (ev === 'partial' || r.type === 'partialClosure') {
-    reasons.push(ev === 'partial' ? 'Some lanes closed.' : `Management type ${r.managementTypes.join(', ')}.`)
+  if (r.type === 'restriction') {
+    // A weight limit for the whole carriageway without a closure or a closed lane: every lane is open
+    // to the vehicles up to the limit, and to no others.
+    reasons.push(`Restricted for vehicles with characteristics of ${characteristics(r)}.`)
+    if (ev === 'open') reasons.push('All driving lanes open according to the lane status.')
+    else if (ev === 'parking_stopping_only') reasons.push('Only stopping/parking restrictions. A stopping ban is not a driving ban.')
+    else if (ev === 'unknown') reasons.push('Lane status contains unknown codes.')
+    const [classification, routingAction] = closureOutcome(r)
+    return finish(r, classification, false, ev, routingAction, reasons)
+  }
+  if (ev === 'partial' || r.type === 'partialClosure' || r.type === 'laneRestriction') {
+    reasons.push(
+      ev === 'partial'
+        ? 'Some lanes closed.'
+        : r.type === 'laneRestriction'
+          ? `Lane restrictions: ${laneRestrictionLines(r).join('; ')}.`
+          : `Management type ${r.managementTypes.join(', ')}.`,
+    )
+    // A weight limit for the whole carriageway holds for the lanes that stay open as well: heavier
+    // vehicles are kept off the road, as for a record without closed lanes.
+    if (r.vehicleScope?.carriagewayMaxWeight !== undefined) {
+      reasons.push(`Restricted for vehicles with characteristics of ${characteristics(r)}.`)
+      const [classification, routingAction] = limitedOutcome(r)
+      return finish(r, classification, false, ev, routingAction, reasons)
+    }
     return finish(r, scheduled(r) ? 'conditional' : 'restricted', false, ev, 'do_not_block', reasons)
   }
   if (ev === 'parking_stopping_only') {
@@ -293,8 +347,45 @@ function classifyRecord(
   return finish(r, 'unknown', false, ev, 'do_not_block', reasons)
 }
 
-function blockUnlessScheduled(r: RoadEvent): RecordPassability['routingAction'] {
-  return scheduled(r) ? 'manual_review' : 'block'
+/**
+ * What a closure that no lane evidence contradicts comes to: closed, or restricted for some vehicles
+ * when the record is a restriction; conditional when it applies only at certain times. A restriction
+ * without a closure (a weight limit for the whole carriageway) comes to the same, so the vehicles it
+ * names are kept off the road.
+ */
+function closureOutcome(r: RoadEvent): [Passability, RecordPassability['routingAction']] {
+  if (r.type === 'restriction') return limitedOutcome(r)
+  return scheduled(r) ? ['conditional', 'manual_review'] : ['closed', 'block']
+}
+
+/** Restricted for some vehicles: blocked for them, or to be reviewed when it applies only at certain times. */
+function limitedOutcome(r: RoadEvent): [Passability, RecordPassability['routingAction']] {
+  return scheduled(r) ? ['conditional', 'manual_review'] : ['restricted', 'block_for_vehicles']
+}
+
+/** The weight limit for the whole carriageway as a characteristic line, e.g. `whole carriageway: max weight 7.5`. */
+function carriagewayWeight(s: VehicleScope): string {
+  return `whole carriageway: max weight ${s.carriagewayMaxWeight}`
+}
+
+/**
+ * The vehicle characteristics of a restriction as one line: the selector lines and the weight limit for
+ * the whole carriageway (the strictest one). Weight and width limits of single lanes, widths, vehicles
+ * involved and the residual height are not characteristics of the vehicles the restriction applies to.
+ */
+function characteristics(r: RoadEvent): string {
+  const s = r.vehicleScope
+  if (!s) return ''
+  return [...s.selectors, ...(s.carriagewayMaxWeight !== undefined ? [carriagewayWeight(s)] : [])].join('; ')
+}
+
+/** The weight and width limits of a lane restriction, one entry per lane (or the whole carriageway, for a width). */
+function laneRestrictionLines(r: RoadEvent): string[] {
+  return (r.vehicleScope?.laneRestrictions ?? []).map((l) =>
+    [l.lane === ALL_LANES ? 'whole carriageway' : l.lane, l.maxVehicleWeight !== undefined ? `max weight ${l.maxVehicleWeight}` : '', l.minLaneWidth !== undefined ? `min width ${l.minLaneWidth} m` : '']
+      .filter(Boolean)
+      .join(' '),
+  )
 }
 
 function describeCounts(s: LaneCodeSummary | undefined): string {

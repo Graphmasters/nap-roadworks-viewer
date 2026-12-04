@@ -63,7 +63,7 @@ lane status and location methods. Checks on this level include:
 | `LOC-005` | `gmlLineString` labelled EPSG:25832 or EPSG:25833 whose coordinates are degrees, not metres. The label contradicts the values, so the line is neither drawn nor checked for RTTI indicators |
 | `LANE-001` … `LANE-003` | Unknown lane-status symbols, basic and extended lane status disagree, more lanes restricted than exist |
 | `REF-001` … `REF-003` | `managedCause` link not in the file, cyclic cause links, cause in another situation |
-| `DQ-RW-001`, `DQ-RW-002` | Closures that contradict their lane evidence: a closure whose cause only bans stopping or parking, or a closure whose lane status keeps lanes open. Closures limited to some vehicles are not checked ([details](passability.md#contradictions)) |
+| `DQ-RW-001`, `DQ-RW-002` | Closures that contradict their lane evidence: a closure whose cause only bans stopping or parking, or a closure whose lane status keeps all lanes open, or lanes open in both directions, without a `forVehiclesWithCharacteristicsOf` that names the vehicles. A restriction with `forVehiclesWithCharacteristicsOf` is not checked; a restriction that reports a closure and has only a weight limit for the whole carriageway is checked like any closure; a weight limit without a closure claims nothing to check ([details](passability.md#contradictions)) |
 
 ## OpenLR
 

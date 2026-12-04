@@ -23,7 +23,7 @@ import type {
   RttiUseCaseResult,
   Severity,
 } from '../model'
-import { classifySituations } from './classify'
+import { classifySituations, isRttiClosure, isRttiClosureViaType } from './classify'
 import {
   COMPASS,
   COMPASS_TOLERANCE_DEG,
@@ -479,7 +479,7 @@ export function assessRtti(result: Pick<AnalysisResult, 'meta' | 'situations' | 
           issues.push(`record type ${e.recordType} is not MaintenanceWorks or ConstructionWorks`)
         for (const w of e.workTypes) if (!RRP.workTypes.has(w)) issues.push(`work type "${w}" is not in the RRP-RTTI list`)
         for (const m of e.managementTypes) if (!RRP.managementTypes.has(m)) issues.push(`management type "${m}" is not in the RRP-RTTI list`)
-        const situationHasClosureType = (eventsBySituation.get(e.situationId) ?? []).some((x) => x.type === 'fullClosure' && x.typeBasis === 'managementType')
+        const situationHasClosureType = (eventsBySituation.get(e.situationId) ?? []).some(isRttiClosureViaType)
         if (e.type === 'fullClosure' && e.typeBasis === 'laneStatus' && !situationHasClosureType)
           issues.push('the closure is only implied by lane status; RRP-RTTI uses RoadOrCarriagewayOrLaneManagement with roadClosed / carriagewayClosures')
         if (e.laneDetail.laneUsageWithoutNumber) issues.push('laneUsage without laneNumber (RRP-RTTI: use them jointly)')
@@ -492,8 +492,8 @@ export function assessRtti(result: Pick<AnalysisResult, 'meta' | 'situations' | 
         }
       }
       // Per situation: a closure published with a closure management type, or only through lane status.
-      const closureSits = sits.map((c) => (eventsBySituation.get(c.situationId) ?? []).filter((e) => e.type === 'fullClosure')).filter((l) => l.length)
-      const viaType = closureSits.filter((l) => l.some((e) => e.typeBasis === 'managementType')).length
+      const closureSits = sits.map((c) => (eventsBySituation.get(c.situationId) ?? []).filter(isRttiClosure)).filter((l) => l.length)
+      const viaType = closureSits.filter((l) => l.some(isRttiClosureViaType)).length
       const viaLanes = closureSits.length - viaType
       let inconsistent = false
       if (viaType && viaLanes) {
@@ -911,7 +911,7 @@ export function assessRtti(result: Pick<AnalysisResult, 'meta' | 'situations' | 
       for (const c of sits) {
         const list = eventsBySituation.get(c.situationId) ?? []
         const hasWorks = list.some((e) => e.recordType !== undefined && WORKS_RECORD_TYPES.has(e.recordType))
-        for (const e of list.filter((x) => x.type === 'fullClosure'))
+        for (const e of list.filter(isRttiClosure))
           if (!e.causeType && !e.causeRecordIds.length && !hasWorks) {
             missing.push(e)
             note(e.id, 'causeType', 2, 'Closure without causeType, cause link or works record in its situation.', ['RTTI-CAUSE-01'])

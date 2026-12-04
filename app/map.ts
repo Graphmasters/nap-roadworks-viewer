@@ -73,9 +73,18 @@ function directionIcon(color = '#0b3d91'): ImageData {
 
 export const TYPE_COLORS: Record<RoadEvent['type'], string> = {
   fullClosure: '#c8102e',
+  restriction: '#0f766e',
   partialClosure: '#e8740c',
+  laneRestriction: '#0369a1',
   roadworks: '#7b4fc9',
   unknown: '#6b7280',
+}
+
+/** A `match` on the feature's type (`t`) with one branch per type; anything else falls back to `unknown`. */
+function byType(value: (type: RoadEvent['type']) => string): maplibregl.ExpressionSpecification {
+  const branches = (Object.keys(TYPE_COLORS) as RoadEvent['type'][]).filter((t) => t !== 'unknown').flatMap((t) => [t, value(t)])
+  // The spread hides from TypeScript that there is at least one branch, so the tuple type cannot be checked.
+  return ['match', ['get', 't'], ...branches, value('unknown')] as unknown as maplibregl.ExpressionSpecification
 }
 
 export type MapMode = 'records' | 'osm'
@@ -183,7 +192,7 @@ export class RoadworksMap {
       source: EVENTS,
       filter: ['==', ['geometry-type'], 'LineString'],
       paint: {
-        'line-color': ['match', ['get', 't'], 'fullClosure', TYPE_COLORS.fullClosure, 'partialClosure', TYPE_COLORS.partialClosure, 'roadworks', TYPE_COLORS.roadworks, TYPE_COLORS.unknown],
+        'line-color': byType((t) => TYPE_COLORS[t]),
         'line-width': ['interpolate', ['linear'], ['zoom'], 6, ['case', SEL, 4, 1.5], 12, ['case', SEL, 7, 3.5], 17, ['case', SEL, 12, 7]],
       },
       layout: { 'line-cap': 'round', 'line-join': 'round' },
@@ -205,7 +214,7 @@ export class RoadworksMap {
         'circle-radius': ['interpolate', ['linear'], ['zoom'], 6, ['case', SEL, 7, 3], 14, ['case', SEL, 10, 6]],
         'circle-color': '#ffffff',
         'circle-stroke-width': 2.5,
-        'circle-stroke-color': ['match', ['get', 't'], 'fullClosure', TYPE_COLORS.fullClosure, 'partialClosure', TYPE_COLORS.partialClosure, 'roadworks', TYPE_COLORS.roadworks, TYPE_COLORS.unknown],
+        'circle-stroke-color': byType((t) => TYPE_COLORS[t]),
       },
     })
     // Chevrons along the selected record show the direction of its line (vertex order).
@@ -217,7 +226,7 @@ export class RoadworksMap {
       source: SELECTED,
       layout: {
         ...DIRECTION_LAYOUT,
-        'icon-image': ['match', ['get', 't'], 'fullClosure', RECORD_DIRECTION_ICON('fullClosure'), 'partialClosure', RECORD_DIRECTION_ICON('partialClosure'), 'roadworks', RECORD_DIRECTION_ICON('roadworks'), RECORD_DIRECTION_ICON('unknown')],
+        'icon-image': byType(RECORD_DIRECTION_ICON),
       },
     })
     this.map.addLayer({

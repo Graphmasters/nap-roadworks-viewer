@@ -1,7 +1,7 @@
 /// <reference types="node" />
 import { gzipSync } from 'node:zlib'
 import { describe, expect, it } from 'vitest'
-import { analyseDatex, extractText, isGzip, limitedToVehicles, runChecks, sourceFromBytes } from '../src/index'
+import { analyseDatex, extractText, isGzip, runChecks, sourceFromBytes } from '../src/index'
 import {
   CARRIAGEWAY_WEIGHT_IMPACT,
   BROKEN,
@@ -532,22 +532,104 @@ describe('Verkehrsmeldungen profile (MDM 01-00-00)', async () => {
   })
 })
 
-describe('closures limited to some vehicles', () => {
+describe('restrictions', () => {
   // Overall window 23:00–02:00 (+02:00), as German roadworks feeds publish night closures.
   const NIGHT = { from: '2026-06-10T23:00:00+02:00', to: '2026-06-11T02:00:00+02:00' }
-  const weightClosure = (periods: string) => v2Doc(v2Situation('W-1', v2ClosureRec('W-1-C', LINE_C, { ...NIGHT, impact: CARRIAGEWAY_WEIGHT_IMPACT, periods })))
+  /** A closure with a whole-carriageway weight and open lanes (uu2oo), with or without a vehicle selector. */
+  const weightClosure = (periods: string, vehicles = '') => v2Doc(v2Situation('W-1', v2ClosureRec('W-1-C', LINE_C, { ...NIGHT, impact: CARRIAGEWAY_WEIGHT_IMPACT, periods, vehicles })))
+  /** A whole-carriageway weight limit without lane status. */
+  const WEIGHT_ONLY = v2Impact(undefined, v2LaneRestriction('allLanesCompleteCarriageway', '12000.0'))
+  const RECURRING = v2Period(undefined, undefined, v2Hours('22:00:00', '06:00:00'))
+  const NO_SELECTOR = 'forVehiclesWithCharacteristicsOf names no vehicles: the weight limit alone does not say which vehicles the closure applies to.'
+  const MISSING_SELECTOR = 'forVehiclesWithCharacteristicsOf names no vehicles: the weight limit alone does not say which vehicles the closure applies to.'
+  const WEIGHT_ASSUMPTION = 'The weight limit is read as the vehicles the closure applies to; it does not replace forVehiclesWithCharacteristicsOf.'
 
-  it('reads a whole-carriageway weight limit next to roadClosed as a closure for heavy vehicles', async () => {
-    const r = await run(V2_WEIGHT_CLOSURE)
-    const e = r.events.find((x) => x.id === 'W-1-C')!
-    // The record still reports a full closure as published; only passability reads the scope.
-    expect(e.type).toBe('fullClosure')
+  it('does not compare open lanes with a restriction that names the vehicles', async () => {
+    const r = await run(v2Doc(v2Situation('W-1', v2ClosureRec('W-1-C', LINE_C, { impact: CARRIAGEWAY_WEIGHT_IMPACT, vehicles: V2_LORRY_OVER_12 }))))
+    expect(r.events.find((x) => x.id === 'W-1-C')).toMatchObject({ type: 'restriction', typeBasis: 'vehicleScope' })
     const p = r.recordPassability['W-1-C']!
     expect(p).toMatchObject({ classification: 'restricted', routingAction: 'block_for_vehicles', laneEvidence: 'open', reportedClosure: true })
+    expect(p.reasons).toEqual([
+      'Reports roadClosed.',
+      'Restricted for vehicles with characteristics of lorry; grossVehicleWeight > 12; whole carriageway: max weight 12000.',
+      'Lane status is not compared with the restriction: lanes can stay open for other vehicles.',
+    ])
+    // Open lanes do not contradict a restriction: they stay open for the other vehicles.
+    expect(dq002(r)).toEqual([])
+    expect(r.passability).toEqual([])
+  })
+
+  it('raises DQ-RW-002 for a closure with a weight limit, open lanes and no vehicle selector', async () => {
+    const r = await run(V2_WEIGHT_CLOSURE)
+    const e = r.events.find((x) => x.id === 'W-1-C')!
+    expect(e).toMatchObject({ type: 'restriction', typeBasis: 'vehicleScope' })
+    const p = r.recordPassability['W-1-C']!
+    expect(p).toMatchObject({ classification: 'conflicting', routingAction: 'manual_review', laneEvidence: 'open', reportedClosure: true })
     expect(p.vehicleScope).toMatchObject({ limited: true, carriagewayMaxWeight: 12000 })
-    expect(p.reasons.join(' ')).toContain('whole carriageway: max weight 12000')
-    // Open lanes do not contradict a closure that only applies to heavy vehicles.
-    expect(r.passability.filter((f) => f.ruleId === 'DQ-RW-002')).toEqual([])
+    expect(p.reasons).toContain('Restricted for vehicles with characteristics of whole carriageway: max weight 12000.')
+    expect(p.reasons).toContain(MISSING_SELECTOR)
+    const f = dq002(r)
+    expect(f).toHaveLength(1)
+    expect(f[0]).toMatchObject({
+      recordIds: ['W-1-C'],
+      classification: 'conflicting',
+      routingAction: 'manual_review',
+      laneEvidence: 'open',
+      message: 'Closure with a weight limit reported, but the linked lane status keeps all lanes open and forVehiclesWithCharacteristicsOf does not name the vehicles.',
+    })
+    expect(f[0]!.evidence.map((x) => x.interpretation)).toContain(NO_SELECTOR)
+    expect(f[0]!.evidence.find((x) => x.interpretation === NO_SELECTOR)).toMatchObject({ recordId: 'W-1-C', rawValue: 'roadClosed' })
+    expect(f[0]!.assumptions).toContain(WEIGHT_ASSUMPTION)
+  })
+
+  it('raises DQ-RW-002 for a weight-only closure whose lane status leaves lanes in both directions open', async () => {
+    const r = await run(v2Doc(v2Situation('W-4', v2ClosureRec('W-4-C', LINE_C, { impact: v2Impact('xu2xo', v2LaneRestriction('allLanesCompleteCarriageway', '7.5')) }))))
+    expect(dq002(r).map((f) => [f.laneEvidence, f.message])).toEqual([
+      ['partial', 'Closure with a weight limit reported, but the linked lane status keeps lanes in both directions open and forVehiclesWithCharacteristicsOf does not name the vehicles.'],
+    ])
+    expect(r.recordPassability['W-4-C']).toMatchObject({ classification: 'conflicting', routingAction: 'manual_review', laneEvidence: 'partial' })
+
+    // With a vehicle selector the same lanes are not compared.
+    const named = await run(v2Doc(v2Situation('W-4', v2ClosureRec('W-4-C', LINE_C, { vehicles: V2_LORRY_OVER_12, impact: v2Impact('xu2xo', v2LaneRestriction('allLanesCompleteCarriageway', '7.5')) }))))
+    expect(named.passability).toEqual([])
+    expect(named.recordPassability['W-4-C']).toMatchObject({ classification: 'restricted', routingAction: 'block_for_vehicles', laneEvidence: 'partial' })
+  })
+
+  it('restricts a weight-only closure that nothing contradicts, and says the selector names no vehicles', async () => {
+    const r = await run(v2Doc(v2Situation('W-5', v2ClosureRec('W-5-C', LINE_C, { impact: WEIGHT_ONLY }))))
+    expect(r.passability).toEqual([])
+    const p = r.recordPassability['W-5-C']!
+    expect(p).toMatchObject({ classification: 'restricted', routingAction: 'block_for_vehicles', laneEvidence: 'absent', reportedClosure: true })
+    expect(p.reasons).toContain(MISSING_SELECTOR)
+    expect(p.reasons).toContain('No lane status available to corroborate the closure claim.')
+
+    // Closed lanes corroborate it.
+    const closed = await run(v2Doc(v2Situation('W-6', v2ClosureRec('W-6-C', LINE_C, { impact: v2Impact('x2x', v2LaneRestriction('allLanesCompleteCarriageway', '12000.0')) }))))
+    expect(closed.passability).toEqual([])
+    expect(closed.recordPassability['W-6-C']).toMatchObject({ classification: 'restricted', routingAction: 'block_for_vehicles', laneEvidence: 'closure' })
+
+    // Unreadable lane codes do not contradict it either.
+    const unreadable = await run(v2Doc(v2Situation('W-7', v2ClosureRec('W-7-C', LINE_C, { impact: v2Impact('Z', v2LaneRestriction('allLanesCompleteCarriageway', '12000.0')) }))))
+    expect(unreadable.passability).toEqual([])
+    expect(unreadable.recordPassability['W-7-C']).toMatchObject({ classification: 'restricted', routingAction: 'block_for_vehicles', laneEvidence: 'unknown' })
+  })
+
+  it('restricts a weight-only closure of one whole direction', async () => {
+    const r = await run(v2Doc(v2Situation('W-8', v2ClosureRec('W-8-C', LINE_C, { impact: v2Impact('xx2oo', v2LaneRestriction('allLanesCompleteCarriageway', '12000.0')) }))))
+    expect(r.passability).toEqual([])
+    const p = r.recordPassability['W-8-C']!
+    expect(p).toMatchObject({ classification: 'restricted', routingAction: 'block_for_vehicles', laneEvidence: 'partial' })
+    expect(p.reasons).toContain('Lane status closes every lane of one direction: read as a one-direction closure.')
+  })
+
+  it('restricts a weight-only closure whose open cause lanes lie outside its validity', async () => {
+    const r = await run(
+      v2Doc(v2Situation('W-9', v2Rec('W-9-W', LINE_C, { ...JANUARY, impact: v2Impact('oo2oo') }), v2ClosureRec('W-9-C', LINE_C, { cause: 'W-9-W', impact: WEIGHT_ONLY }))),
+    )
+    expect(r.passability).toEqual([])
+    const p = r.recordPassability['W-9-C']!
+    expect(p).toMatchObject({ classification: 'restricted', routingAction: 'block_for_vehicles', laneEvidence: 'absent' })
+    expect(p.reasons).toContain(NOT_OVERLAPPING)
   })
 
   it('stays restricted when the valid periods only repeat or split the overall window', async () => {
@@ -555,49 +637,94 @@ describe('closures limited to some vehicles', () => {
       v2Period('2026-06-10T23:00:00+02:00', '2026-06-11T00:00:00+02:00') +
       v2Period('2026-06-11T00:00:00+02:00', '2026-06-11T02:00:00+02:00', '<recurringDayWeekMonthPeriod/>') +
       v2Period(NIGHT.from, NIGHT.to)
-    const r = await run(weightClosure(periods))
+    const r = await run(weightClosure(periods, V2_LORRY_OVER_12))
     const e = r.events.find((x) => x.id === 'W-1-C')!
     expect(e.validity).toMatchObject({ schedule: 'continuous', declaresPeriods: true })
     expect(e.validity.periods).toHaveLength(3)
     expect(r.recordPassability['W-1-C']).toMatchObject({ classification: 'restricted', routingAction: 'block_for_vehicles' })
+
+    // Without the selector, the open lanes contradict the closure as at any other time.
+    const weightOnly = await run(weightClosure(periods))
+    expect(weightOnly.recordPassability['W-1-C']).toMatchObject({ classification: 'conflicting', routingAction: 'manual_review' })
   })
 
   it('is conditional when it applies only at recurring times', async () => {
-    const r = await run(
-      v2Doc(v2Situation('W-1', v2ClosureRec('W-1-C', LINE_C, { impact: CARRIAGEWAY_WEIGHT_IMPACT, periods: v2Period(undefined, undefined, v2Hours('22:00:00', '06:00:00')) }))),
-    )
+    const r = await run(v2Doc(v2Situation('W-1', v2ClosureRec('W-1-C', LINE_C, { impact: CARRIAGEWAY_WEIGHT_IMPACT, vehicles: V2_LORRY_OVER_12, periods: RECURRING }))))
     expect(r.events[0]!.validity.schedule).toBe('scheduled')
     const p = r.recordPassability['W-1-C']!
     expect(p).toMatchObject({ classification: 'conditional', routingAction: 'manual_review' })
     expect(p.vehicleScope?.limited).toBe(true)
     expect(r.passability).toEqual([])
+
+    // Weight only, nothing contradicts it: conditional too.
+    const weightOnly = await run(v2Doc(v2Situation('W-1', v2ClosureRec('W-1-C', LINE_C, { impact: WEIGHT_ONLY, periods: RECURRING }))))
+    expect(weightOnly.passability).toEqual([])
+    expect(weightOnly.recordPassability['W-1-C']).toMatchObject({ classification: 'conditional', routingAction: 'manual_review', laneEvidence: 'absent' })
+    expect(weightOnly.recordPassability['W-1-C']!.reasons).toContain(MISSING_SELECTOR)
+
+    // Weight only with open lanes: DQ-RW-002, scheduled or not.
+    const open = await run(v2Doc(v2Situation('W-1', v2ClosureRec('W-1-C', LINE_C, { impact: CARRIAGEWAY_WEIGHT_IMPACT, periods: RECURRING }))))
+    expect(dq002(open)).toHaveLength(1)
+    expect(open.recordPassability['W-1-C']).toMatchObject({ classification: 'conflicting', routingAction: 'manual_review' })
   })
 
-  it('reads a whole-carriageway weight limit next to carriagewayClosures as a closure for heavy vehicles too', async () => {
-    const after = `
-        <complianceOption>mandatory</complianceOption>
+  it('reads carriagewayClosures with a weight limit or a vehicle selector as a restriction too', async () => {
+    const after = (vehicles = '') => `
+        <complianceOption>mandatory</complianceOption>${vehicles}
         <roadOrCarriagewayOrLaneManagementType>carriagewayClosures</roadOrCarriagewayOrLaneManagementType>`
-    const r = await run(v2Doc(v2Situation('W-3', v2Rec('W-3-C', LINE_C, { type: 'RoadOrCarriagewayOrLaneManagement', impact: CARRIAGEWAY_WEIGHT_IMPACT, after }))))
-    const e = r.events.find((x) => x.id === 'W-3-C')!
+    const doc = (vehicles?: string) => v2Doc(v2Situation('W-3', v2Rec('W-3-C', LINE_C, { type: 'RoadOrCarriagewayOrLaneManagement', impact: CARRIAGEWAY_WEIGHT_IMPACT, after: after(vehicles) })))
+
+    const named = await run(doc(V2_LORRY_OVER_12))
+    const e = named.events.find((x) => x.id === 'W-3-C')!
     expect(e.managementTypes).toEqual(['carriagewayClosures'])
-    expect(e.vehicleScope).toMatchObject({ limited: true, carriagewayMaxWeight: 12000 })
-    expect(limitedToVehicles(e)).toBe(true)
-    expect(r.recordPassability['W-3-C']).toMatchObject({ classification: 'restricted', routingAction: 'block_for_vehicles', reportedClosure: true })
-    expect(r.passability).toEqual([])
+    expect(e).toMatchObject({ type: 'restriction', typeBasis: 'vehicleScope' })
+    expect(named.recordPassability['W-3-C']).toMatchObject({ classification: 'restricted', routingAction: 'block_for_vehicles', reportedClosure: true })
+    expect(named.passability).toEqual([])
+
+    // Weight only, with open lanes (uu2oo): DQ-RW-002.
+    const weightOnly = await run(doc())
+    const w = weightOnly.events.find((x) => x.id === 'W-3-C')!
+    expect(w.vehicleScope).toMatchObject({ limited: true, carriagewayMaxWeight: 12000 })
+    expect(w).toMatchObject({ type: 'restriction', typeBasis: 'vehicleScope' })
+    expect(dq002(weightOnly).map((f) => f.evidence.at(-1)!.rawValue)).toEqual(['carriagewayClosures'])
+    expect(weightOnly.recordPassability['W-3-C']).toMatchObject({ classification: 'conflicting', routingAction: 'manual_review' })
   })
 
-  it('does not raise DQ-RW-001 when the cause carries only a stopping ban', async () => {
-    const r = await run(
+  it('does not raise DQ-RW-001 when a restriction that names the vehicles has a cause with only a stopping ban', async () => {
+    const doc = (vehicles?: string) =>
       v2Doc(
         v2Situation(
           'W-2',
           v2Rec('W-2-W', LINE_C, { impact: v2Impact('H2H') }),
-          v2ClosureRec('W-2-C', LINE_C, { cause: 'W-2-W', impact: v2Impact(undefined, v2LaneRestriction('allLanesCompleteCarriageway', '7.5')) }),
+          v2ClosureRec('W-2-C', LINE_C, { cause: 'W-2-W', vehicles, impact: v2Impact(undefined, v2LaneRestriction('allLanesCompleteCarriageway', '7.5')) }),
         ),
-      ),
-    )
+      )
+    const r = await run(doc(V2_LORRY_OVER_12))
     expect(r.passability.filter((f) => f.ruleId === 'DQ-RW-001')).toEqual([])
     expect(r.recordPassability['W-2-C']).toMatchObject({ classification: 'restricted', routingAction: 'block_for_vehicles', laneEvidence: 'parking_stopping_only' })
+
+    // Weight only: the stopping ban contradicts the closure (DQ-RW-001).
+    const weightOnly = await run(doc())
+    expect(weightOnly.passability.filter((f) => f.ruleId === 'DQ-RW-001').map((f) => f.recordIds)).toEqual([['W-2-C', 'W-2-W']])
+    expect(weightOnly.recordPassability['W-2-C']).toMatchObject({ classification: 'conflicting', routingAction: 'manual_review', laneEvidence: 'parking_stopping_only' })
+  })
+
+  it('classifies a record with a single-lane weight or width as a lane restriction', async () => {
+    const r = await run(
+      v2Doc(
+        v2Situation('LR-1', v2Rec('LR-1-W', LINE_C, { impact: v2Impact(undefined, v2LaneRestriction('lane1', '3.5') + v2LaneRestriction('lane2', undefined, '2.75')) })),
+        v2Situation('LR-2', v2Rec('LR-2-W', LINE_C, { periods: RECURRING, impact: v2Impact(undefined, v2LaneRestriction('lane1', '7500.0', '3.0')) })),
+      ),
+    )
+    expect(r.events.find((e) => e.id === 'LR-1-W')).toMatchObject({ type: 'laneRestriction', typeBasis: 'laneRestriction' })
+    const p = r.recordPassability['LR-1-W']!
+    expect(p).toMatchObject({ classification: 'restricted', routingAction: 'do_not_block', reportedClosure: false })
+    expect(p.reasons).toContain('Lane restrictions: lane1 max weight 3.5; lane2 min width 2.75 m.')
+    // Scheduled: conditional, still not blocked.
+    const q = r.recordPassability['LR-2-W']!
+    expect(q).toMatchObject({ classification: 'conditional', routingAction: 'do_not_block' })
+    expect(q.reasons).toContain('Lane restrictions: lane1 max weight 7500 min width 3 m.')
+    expect(r.passability).toEqual([])
   })
 })
 
@@ -613,7 +740,11 @@ describe('closure and lane status (DQ-RW-002)', () => {
       routingAction: 'manual_review',
       message: 'Full closure reported, but the linked lane status keeps all lanes open.',
     })
+    // Nothing limits the closure to some vehicles, so the open lanes contradict it.
+    expect(f[0]!.evidence.at(-1)).toMatchObject({ recordId: 'O-1-C', rawValue: 'roadClosed', interpretation: 'forVehiclesWithCharacteristicsOf names no vehicles: nothing limits the closure to some vehicles.' })
+    expect(f[0]!.assumptions).toEqual(['The closure and the lane status are assumed to describe the same section and time.'])
     expect(r.recordPassability['O-1-C']).toMatchObject({ classification: 'conflicting', laneEvidence: 'open', routingAction: 'manual_review' })
+    expect(r.recordPassability['O-1-C']!.reasons.join(' ')).not.toContain('forVehiclesWithCharacteristicsOf names no vehicles')
   })
 
   it('flags a closure whose cause keeps all lanes open', async () => {
@@ -731,12 +862,28 @@ describe('closure and stopping bans (DQ-RW-001) with vehicle scope and periods',
     )
   const dq001 = (r: Awaited<ReturnType<typeof run>>) => r.passability.filter((f) => f.ruleId === 'DQ-RW-001')
 
-  it('does not count a vehicle-limited neighbour as independent closure evidence', async () => {
+  it('does not count a restriction as independent closure evidence', async () => {
+    // The neighbour's weight limit makes it a restriction; its lanes are all closed (x2x).
     const limited = await conflict(NEIGHBOUR_IMPACT)
+    expect(limited.events.find((e) => e.id === 'N-1-N')!.type).toBe('restriction')
     const f = dq001(limited)
     expect(f.map((x) => x.recordIds[0])).toEqual(['N-1-C'])
     expect(f[0]!.assumptions.join(' ')).not.toContain('Independent closure evidence in:')
-    expect(limited.recordPassability['N-1-N']!.classification).toBe('restricted')
+    expect(limited.recordPassability['N-1-N']).toMatchObject({ classification: 'restricted', routingAction: 'block_for_vehicles' })
+
+    // The same with a vehicle selector instead of the weight.
+    const named = await run(
+      v2Doc(
+        v2Situation(
+          'N-1',
+          v2Rec('N-1-W', LINE_C, { impact: v2Impact('H2H') }),
+          v2ClosureRec('N-1-C', LINE_C, { cause: 'N-1-W' }),
+          v2ClosureRec('N-1-N', LINE_C, { impact: v2Impact('x2x'), vehicles: V2_LORRY_OVER_12 }),
+        ),
+      ),
+    )
+    expect(named.events.find((e) => e.id === 'N-1-N')!.type).toBe('restriction')
+    expect(dq001(named)[0]!.assumptions.join(' ')).not.toContain('Independent closure evidence in:')
 
     // Control: the same neighbour closing all lanes for all traffic does corroborate the closure.
     const unscoped = await conflict(v2Impact('x2x'))
@@ -757,16 +904,19 @@ describe('closure and stopping bans (DQ-RW-001) with vehicle scope and periods',
     )
 
   it('counts a works record with closed lanes as independent evidence, even with a vehicle scope', async () => {
-    // A whole-carriageway weight on a record without a closure claim limits nothing.
+    // A whole-carriageway weight limits the record too, but its closed lanes still make it a full closure.
     const weight = await worksNeighbour({ impact: NEIGHBOUR_IMPACT })
-    expect(weight.events.find((e) => e.id === 'N-2-N')!.vehicleScope).toMatchObject({ limited: false, carriagewayMaxWeight: 12000 })
+    const w = weight.events.find((e) => e.id === 'N-2-N')!
+    expect(w.vehicleScope).toMatchObject({ limited: true, carriagewayMaxWeight: 12000 })
+    expect(w).toMatchObject({ type: 'fullClosure', typeBasis: 'laneStatus' })
     expect(dq001(weight)[0]!.assumptions).toContain('Independent closure evidence in: N-2-N.')
 
     // A vehicle selector does limit it, but it reports no closure, so its closed lanes still count.
     const selector = await worksNeighbour({ impact: v2Impact('x2x'), after: V2_LORRY_OVER_12 })
     const n = selector.events.find((e) => e.id === 'N-2-N')!
     expect(n.vehicleScope?.limited).toBe(true)
-    expect(limitedToVehicles(n)).toBe(false)
+    // Without a closure management type it is no restriction: its closed lanes make it a full closure.
+    expect(n).toMatchObject({ type: 'fullClosure', typeBasis: 'laneStatus' })
     expect(dq001(selector)[0]!.assumptions).toContain('Independent closure evidence in: N-2-N.')
   })
 
@@ -930,5 +1080,115 @@ describe('conditional closures', () => {
     )
     expect(r.events[0]!.validity).toMatchObject({ schedule: 'scheduled', periods: [{ timesOfDay: [{ from: '22:00:00', to: '06:00:00' }] }] })
     expect(r.recordPassability['C-2-C']).toMatchObject({ classification: 'conditional', routingAction: 'manual_review' })
+  })
+})
+
+describe('wording of restrictions and their findings', () => {
+  const closed = (extended: string, vehicles?: string) => v2Doc(v2Situation('R-1', v2ClosureRec('R-1-C', LINE_C, { impact: v2Impact('xx2xx', extended), vehicles })))
+  const reason = (r: Awaited<ReturnType<typeof run>>) => r.recordPassability['R-1-C']!.reasons.find((x) => x.startsWith('Restricted for vehicles with characteristics of'))
+
+  it('lists only the selector and the whole-carriageway weight that counts as vehicle characteristics', async () => {
+    // Several entries for the whole carriageway: the strictest weight counts. Widths and single-lane limits are no vehicle characteristics.
+    const extended = v2LaneRestriction('allLanesCompleteCarriageway', '12', '2.5') + v2LaneRestriction('lane1', '3.5') + v2LaneRestriction('allLanesCompleteCarriageway', '7.5')
+    expect(reason(await run(closed(extended)))).toBe('Restricted for vehicles with characteristics of whole carriageway: max weight 7.5.')
+    expect(reason(await run(closed(extended, V2_LORRY_OVER_12)))).toBe('Restricted for vehicles with characteristics of lorry; grossVehicleWeight > 12; whole carriageway: max weight 7.5.')
+    // A single-lane limit and a width next to a selector change nothing.
+    expect(reason(await run(closed(v2LaneRestriction('lane1', '3.5', '2.5'), V2_LORRY_OVER_12)))).toBe('Restricted for vehicles with characteristics of lorry; grossVehicleWeight > 12.')
+  })
+
+  it('words DQ-RW-001 for a closure with a weight limit as such', async () => {
+    const doc = (vehicles?: string) =>
+      v2Doc(
+        v2Situation(
+          'W-5',
+          v2Rec('W-5-W', LINE_C, { impact: v2Impact('H2H') }),
+          v2ClosureRec('W-5-C', LINE_C, { cause: 'W-5-W', vehicles, impact: v2Impact(undefined, v2LaneRestriction('allLanesCompleteCarriageway', '12')) }),
+        ),
+      )
+    const [weightOnly] = (await run(doc())).passability.filter((f) => f.ruleId === 'DQ-RW-001')
+    expect(weightOnly!.message).toBe('Possible incorrect closure with a weight limit: the linked record indicates only a stopping/parking prohibition.')
+    expect(weightOnly!.evidence[0]!.interpretation).toBe(
+      'Record claims a closure with a weight limit (driving prohibition). forVehiclesWithCharacteristicsOf names no vehicles: the weight limit alone does not say which vehicles the closure applies to.',
+    )
+    expect(weightOnly!.assumptions).toContain('The weight limit is read as the vehicles the closure applies to; it does not replace forVehiclesWithCharacteristicsOf.')
+
+    // A plain closure keeps the old wording.
+    const plain = (await run(V2_MDM)).passability.find((f) => f.ruleId === 'DQ-RW-001')!
+    expect(plain.message).toBe('Possible incorrect road closure: the linked record indicates only a stopping/parking prohibition.')
+    expect(plain.evidence[0]!.interpretation).toBe('Record claims a full closure (driving prohibition).')
+    expect(plain.assumptions.join(' ')).not.toContain('weight limit')
+  })
+
+  it('adds the independent-evidence sentence to DQ-RW-001, for a closure with a weight limit as for a plain one', async () => {
+    const doc = (cause: string) => v2Doc(v2Situation('I-1', v2Rec('I-1-W', LINE_C, { impact: v2Impact('H2H') }), v2ClosureRec('I-1-C', LINE_C, { cause: 'I-1-W', impact: cause }), v2ClosureRec('I-1-N', LINE_C, { impact: v2Impact('x2x') })))
+    const message = async (impact: string) => (await run(doc(impact))).passability.find((f) => f.ruleId === 'DQ-RW-001')!.message
+    const NEEDS_REVIEW = ' Other records in the situation report a closure, so this needs review rather than correction.'
+    expect(await message('')).toBe(`Possible incorrect road closure: the linked record indicates only a stopping/parking prohibition.${NEEDS_REVIEW}`)
+    expect(await message(v2Impact(undefined, v2LaneRestriction('allLanesCompleteCarriageway', '12')))).toBe(
+      `Possible incorrect closure with a weight limit: the linked record indicates only a stopping/parking prohibition.${NEEDS_REVIEW}`,
+    )
+  })
+
+  it('names the whole carriageway in the reason of a lane restriction that has only a width for it', async () => {
+    const extended = v2LaneRestriction('lane1', '3.5', '2.5') + v2LaneRestriction('allLanesCompleteCarriageway', undefined, '3')
+    const r = await run(v2Doc(v2Situation('L-1', v2Rec('L-1-W', LINE_C, { impact: v2Impact('uu', extended) }))))
+    expect(r.events[0]).toMatchObject({ type: 'laneRestriction', typeBasis: 'laneRestriction' })
+    expect(r.recordPassability['L-1-W']).toMatchObject({
+      classification: 'restricted',
+      routingAction: 'do_not_block',
+      reasons: ['Lane restrictions: lane1 max weight 3.5 min width 2.5 m; whole carriageway min width 3 m.'],
+    })
+  })
+
+  it('leaves the limits of single lanes out of the reason of a restriction by a whole-carriageway weight', async () => {
+    const extended = v2LaneRestriction('lane1', '3.5', '2.5') + v2LaneRestriction('allLanesCompleteCarriageway', '12')
+    const r = await run(v2Doc(v2Situation('L-2', v2Rec('L-2-W', LINE_C, { impact: v2Impact('uu', extended) }))))
+    expect(r.events[0]).toMatchObject({ type: 'restriction', typeBasis: 'weightLimit' })
+    expect(r.recordPassability['L-2-W']).toMatchObject({
+      classification: 'restricted',
+      routingAction: 'block_for_vehicles',
+      reasons: ['Restricted for vehicles with characteristics of whole carriageway: max weight 12.', 'All driving lanes open according to the lane status.'],
+    })
+  })
+
+  it('says the selector names no vehicles when it is there but empty', async () => {
+    const empty = '<forVehiclesWithCharacteristicsOf></forVehiclesWithCharacteristicsOf>'
+    const r = await run(v2Doc(v2Situation('E-1', v2ClosureRec('E-1-C', LINE_C, { impact: v2Impact('u1o'), vehicles: empty }))))
+    expect(r.events[0]).toMatchObject({ type: 'fullClosure' })
+    expect(dq002(r)[0]!.evidence.at(-1)!.interpretation).toBe('forVehiclesWithCharacteristicsOf names no vehicles: nothing limits the closure to some vehicles.')
+  })
+
+  it('keeps the vehicles involved out of the selectors and the reason', async () => {
+    const involved = '<vehicleCharacteristics><vehicleType>car</vehicleType></vehicleCharacteristics>'
+    const selector = '<forVehiclesWithCharacteristicsOf><vehicleType>lorry</vehicleType></forVehiclesWithCharacteristicsOf>'
+    const r = await run(closed(v2LaneRestriction('lane1', '3.5'), selector + involved))
+    expect(r.events[0]!.vehicleScope).toMatchObject({ selectors: ['lorry'], summary: ['lorry', 'involved: car', 'lane1: max weight 3.5'] })
+    expect(reason(r)).toBe('Restricted for vehicles with characteristics of lorry.')
+  })
+
+  it('says a weight-only closure names no vehicles when the selector is empty, as when it is missing', async () => {
+    const empty = '<forVehiclesWithCharacteristicsOf></forVehiclesWithCharacteristicsOf>'
+    const weight = v2LaneRestriction('allLanesCompleteCarriageway', '12')
+    const reasons = async (vehicles?: string) => (await run(closed(weight, vehicles))).recordPassability['R-1-C']!.reasons
+    expect(await reasons(empty)).toEqual(await reasons())
+    expect(await reasons(empty)).toContain('forVehiclesWithCharacteristicsOf names no vehicles: the weight limit alone does not say which vehicles the closure applies to.')
+  })
+
+  it('reads a lane status without a direction separator that closes some lanes as lanes open in both directions', async () => {
+    const open = async (extended: string) => dq002(await run(v2Doc(v2Situation('D-1', v2ClosureRec('D-1-C', LINE_C, { impact: v2Impact('xu', extended) })))))
+    expect((await open('')).map((f) => [f.laneEvidence, f.message])).toEqual([['partial', 'Full closure reported, but the linked lane status keeps lanes in both directions open.']])
+    expect((await open(v2LaneRestriction('allLanesCompleteCarriageway', '12'))).map((f) => [f.laneEvidence, f.message])).toEqual([
+      ['partial', 'Closure with a weight limit reported, but the linked lane status keeps lanes in both directions open and forVehiclesWithCharacteristicsOf does not name the vehicles.'],
+    ])
+  })
+
+  it('does not call a partial closure or a lane restriction by the other name when it is not rated', async () => {
+    const notRated = async (impact: string) => (await run(v2Doc(v2Situation('A-1', v2Rec('A-1-W', LINE_C, { type: 'AbnormalTraffic', impact })))))
+    const partial = await notRated(v2Impact('xo2oo'))
+    expect(partial.events[0]!.type).toBe('partialClosure')
+    expect(partial.rtti!.notRated['A-1-W']).toBe('partial closure without a roadworks cause (no works record or roadworks causeType)')
+    const lane = await notRated(v2Impact(undefined, v2LaneRestriction('lane1', '3.5')))
+    expect(lane.events[0]!.type).toBe('laneRestriction')
+    expect(lane.rtti!.notRated['A-1-W']).toContain('not roadworks or a closure')
   })
 })

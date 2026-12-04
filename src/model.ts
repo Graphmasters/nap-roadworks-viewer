@@ -15,10 +15,21 @@ export type GeometryConfidence = 'direct' | 'decoded' | 'approximate' | 'matched
  */
 export type GeometrySource = 'gmlLineString' | 'linearElementByPoints' | 'openlr' | 'points'
 
-export type RestrictionType = 'fullClosure' | 'partialClosure' | 'roadworks' | 'unknown'
+/**
+ * The kind of record, derived in this order: a closure (`fullClosure`), or a closure that the record
+ * limits to some vehicles (`restriction`, which is not a full closure), a partial closure, a weight
+ * limit for the whole carriageway (`restriction`, also without a closure), a weight or width limit
+ * for a single lane (`laneRestriction`), roadworks, else `unknown`.
+ */
+export type RestrictionType = 'fullClosure' | 'restriction' | 'partialClosure' | 'laneRestriction' | 'roadworks' | 'unknown'
 
-/** What the restriction type was derived from. */
-export type TypeBasis = 'managementType' | 'laneStatus' | 'recordType' | 'none'
+/**
+ * What the restriction type was derived from. `vehicleScope`: a closure management type that the
+ * vehicle scope limits to some vehicles. `weightLimit`: a weight limit for the whole carriageway on
+ * a record that reports no closure and closes no lane. `laneRestriction`: a weight or width limit
+ * for a single lane, or a width limit for the whole carriageway.
+ */
+export type TypeBasis = 'managementType' | 'laneStatus' | 'recordType' | 'vehicleScope' | 'weightLimit' | 'laneRestriction' | 'none'
 
 export type Severity = 'error' | 'warning' | 'info'
 
@@ -202,12 +213,19 @@ export interface LaneRestrictionInfo {
   minLaneWidth?: number
 }
 
-/** Which vehicles a record applies to or is limited to. */
+/** Which vehicles a record applies to or restricts. */
 export interface VehicleScope {
   /**
-   * True when the record is limited to some vehicles: it has a `forVehiclesWithCharacteristicsOf`
-   * selector with content, or it reports a closure and has a weight limit for the whole carriageway
-   * (`allLanesCompleteCarriageway`). A selector whose content the viewer does not read still counts.
+   * True when the record is limited to vehicles with certain characteristics: it has a
+   * `forVehiclesWithCharacteristicsOf` selector with content, or a weight limit for the whole
+   * carriageway (`allLanesCompleteCarriageway`), which no heavier vehicle may use. A selector whose
+   * content the viewer does not read still counts. A reported closure (`roadClosed`,
+   * `carriagewayClosures`) with `limited` true has the type `restriction` (basis `vehicleScope`), and
+   * so does a record with a whole-carriageway weight limit that reports no closure and closes no lane
+   * (basis `weightLimit`). A record that closes lanes, by its management type or its lane status,
+   * keeps its type (`partialClosure`, or `fullClosure` for all lanes) with `limited` true. Use
+   * `type === 'restriction'` to ask whether a record is a restriction. Only the selector names the
+   * vehicles; a weight limit alone is read as the vehicles, not stated.
    */
   limited: boolean
   /** True when a selector has content the viewer does not read (v3 `emissions`, other elements). It still limits the record. */
@@ -222,6 +240,8 @@ export interface VehicleScope {
   carriagewayMaxWeight?: number
   /** `residualHeight` (metres): the largest height that can pass. A clearance, not a closure scope. */
   residualHeight?: number
+  /** One line per `forVehiclesWithCharacteristicsOf` selector with content, e.g. `lorry; grossVehicleWeight > 12`. */
+  selectors: string[]
   /** One line per selector or limit, for lists and tooltips. */
   summary: string[]
   xmlPath?: string
