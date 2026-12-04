@@ -67,6 +67,7 @@
   "devDependencies": {
     "@mapbox/vector-tile": "~2.0.5",
     "@types/node": "~26.6.6",
+    "happy-dom": "~21.0.4",
     "maplibre-gl": "~6.17.0",
     "pbf": "~4.0.2",
     "tsup": "~9.0.0",

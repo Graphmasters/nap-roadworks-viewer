@@ -50,7 +50,8 @@ const ROW = 46
  */
 function filterSelect<T extends string>(label: string, options: Array<[value: T, text: string]>, current: T, onChange: (value: T) => void): HTMLSelectElement {
   const el = h('select', { 'aria-label': label })
-  for (const [value, text] of options) el.append(h('option', { value, selected: value === current }, text))
+  for (const [value, text] of options) el.append(h('option', { value }, text))
+  el.value = current
   el.addEventListener('change', () => onChange(el.value as T))
   return el
 }

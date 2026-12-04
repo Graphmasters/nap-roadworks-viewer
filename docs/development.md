@@ -172,7 +172,7 @@ git clone https://github.com/Graphmasters/nap-roadworks-viewer.git
 cd nap-roadworks-viewer
 npm ci
 npm run dev          # http://localhost:5173/nap-roadworks-viewer/
-npm test             # Vitest, synthetic DATEX II fixtures in test/fixtures.ts
+npm test             # Vitest, synthetic DATEX II fixtures in test/fixtures.ts, DOM tests in test/app/
 npm run typecheck
 npm run build        # library → dist/
 npm run build:app    # GitHub Pages site → _site/
@@ -188,6 +188,13 @@ checks against your own downloads, point the opt-in test at a folder of feeds:
 ```sh
 DATEX_SAMPLES_DIR="/path/to/feeds" npx vitest run test/samples.test.ts
 ```
+
+The page in `app/` has DOM tests in `test/app/`. They run in [happy-dom](https://github.com/capricorn86/happy-dom),
+which a test file selects with `// @vitest-environment happy-dom` on its first line. The record list
+test builds the list in an empty page. The test of `app/main.ts` loads it into the markup of
+`app/index.html`, with stubs for the map and the web worker that record what the page asks of them and
+answer when the test says so. MapLibre needs WebGL and is not loaded in tests, so the drawing itself
+is not tested: a test checks the calls that the page makes to the map.
 
 ## This documentation
 
