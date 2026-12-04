@@ -39,7 +39,13 @@ means and how a router could treat them:
 - **Decode lane status.** Shows `laneStatusCoded` and `extendedLaneStatusCoded` as lane diagrams
   next to the OpenStreetMap lane layout of the matched road.
 - **Routing hint.** Classifies each record as passable, restricted, closed, conditional,
-  conflicting or unknown, and derives a routing action: block, do not block, or manual review.
+  conflicting or unknown, and derives a routing action: block, do not block, manual review, or
+  block for vehicles. It reads vehicle restrictions (`forVehiclesWithCharacteristicsOf`, the weight
+  limits of the German roadworks profiles) and validity periods. A closure for vehicles with
+  certain characteristics, or a weight limit for the whole carriageway, is a restriction, not a
+  full closure: it is blocked only for those vehicles. A weight or width limit on a single lane is
+  a lane restriction and is not blocked. A closure that applies only at night is marked
+  conditional for manual review instead of being blocked outright.
 - **RTTI 5-Star upper bounds.** For each criterion of the
   [TISA RTTI 5-Star Rating Specification](https://tisa.org/rtti-5-star-rating-specification/), the
   highest star level the file allows. This is an upper bound, not a rating.
@@ -134,6 +140,18 @@ documentation has the full list.
   same-section test of `DQ-RW-001` is less reliable for such lines too.
 - **Lanes.** OSM lane tags describe the usual layout and DATEX II a temporary one, so a difference
   is a hint, not an error. Direction mapping between DATEX II and OSM is not verified.
+- **Vehicle restrictions.** A weight limit for the whole carriageway next to a closure
+  (`roadClosed`, `carriagewayClosures`) is read as a restriction for the vehicles above the limit.
+  The German roadworks profiles do not document that combination; the reading comes from published
+  feeds that pair the two with a text such as "closed for vehicles over 12 t". The weight does not
+  replace `forVehiclesWithCharacteristicsOf`: a closure whose lane status keeps all lanes open (or
+  lanes open in both directions) and that has no `forVehiclesWithCharacteristicsOf` gets
+  `DQ-RW-002`. On a record without a closure or a closed lane, that weight makes a restriction as
+  well, because no heavier vehicle can use the road; a partial closure keeps its type but is
+  blocked for those vehicles too. A weight or width limit on a single lane is
+  a lane restriction; it does not change a closure. Weights are shown as published, because feeds
+  mix tonnes and kilograms. See
+  [Credits](#credits) for the code that was considered to understand the profiles.
 - **Memory.** Files are streamed, but the 209 MB feed (16 MB gzipped) with 61,000 records needs
   several hundred MB of memory. XSD validation loads the whole document (at most 400 MB).
 
@@ -149,8 +167,10 @@ The documentation describes each step in detail, with tested XML examples:
   tile features are split into OSM ways, and how `laneStatusCoded` and `extendedLaneStatusCoded` are
   read.
 - **[Passability and contradictions](https://graphmasters.github.io/nap-roadworks-viewer/docs/passability/):** the classes and routing actions, and the
-  contradiction checks `DQ-RW-001` (a closure whose cause only bans stopping or parking) and
-  `DQ-RW-002` (a closure that keeps lanes open in both directions).
+  contradiction checks `DQ-RW-001` (a closure whose cause only bans stopping or parking),
+  `DQ-RW-002` (a closure whose lane status keeps all lanes open, or lanes open in both directions)
+  and `DQ-RW-003` (closed lanes next to a residual road width or a weight limit that lets vehicles
+  pass), and how restrictions, lane restrictions and validity periods are read.
 - **[RTTI 5-Star ceilings](https://graphmasters.github.io/nap-roadworks-viewer/docs/rtti/):** which criteria are checked in the file, what counts as a
   polyline and an unambiguous direction, and the assumptions behind the ceilings.
 
@@ -175,17 +195,21 @@ const result = await analyseDatex({ size: blob.size, stream: () => blob.stream()
 
 result.wellFormed          // { ok: true } or the first error with line/column
 result.meta                // DATEX II version, publication type, namespaces, extensions, …
-result.events              // normalised records (GeoJSON geometry, lanes, validity, …)
+result.events              // normalised records (GeoJSON geometry, lanes, validity, vehicleScope, …)
 result.findings            // findings with rule id, severity, layer, xmlPath
-result.recordPassability   // per record: classification, routing action, reasons
-result.passability         // DQ-RW-001 / DQ-RW-002 findings with evidence and assumptions
+result.recordPassability   // per record: classification, routing action, vehicleScope, reasons
+result.passability         // DQ-RW-001 / 002 / 003 findings with evidence and assumptions
 result.rtti                // RTTI 5-Star ceilings per use case and criterion
 ```
 
 Other exports include `runChecks` (re-run with another profile), `extractText` (original XML of a
 record by character offsets), `summariseLaneCode`, `compareLanes`, `osmLaneAttributes`,
-`decodeOpenlr`, `assessRtti` and `matchEvent`. See [`src/index.ts`](src/index.ts) for the full
-list.
+`decodeOpenlr`, `assessRtti`, `isActiveAt` (is a record's validity in force at a given time) and
+`matchEvent`. See [`src/index.ts`](src/index.ts) for the full list.
+
+Upgrading from 1.x? Version 2.0 replaces `validFrom`, `validTo`, `validityStatus` and `hasPeriods`
+with `validity`, and `vehicleCharacteristics` with `vehicleScope`, adds the routing action
+`block_for_vehicles` and the record types `restriction` and `laneRestriction`. See [Upgrading from 1.x to 2.0](https://graphmasters.github.io/nap-roadworks-viewer/docs/development/#upgrading-from-1x-to-20).
 
 ## Development
 
@@ -289,6 +313,10 @@ The viewer relies on open data, open standards and public services that others b
   [overpass.private.coffee](https://overpass.private.coffee/);
 - the authors of [DATEX II](https://datex2.eu/), [OpenLR](https://www.openlr.org/) and the
   [TISA RTTI 5-Star Rating Specification](https://tisa.org/rtti-5-star-rating-specification/);
+- the authors of [datex2-xml2json](https://github.com/datex2-tools/datex2-xml2json), whose code was
+  considered to understand how the German DATEX II profiles (the roadworks profiles 04-00-00 and
+  04-03-00) are interpreted, for example the weight limits in `laneRestriction`; no code was
+  copied;
 - the open-source projects [MapLibre GL JS](https://github.com/maplibre/maplibre-gl-js),
   [libxml2](https://github.com/GNOME/libxml2) (via [xmllint-wasm](https://github.com/noppa/xmllint-wasm)),
   [saxes](https://github.com/lddubeau/saxes), [osm-lanes](https://github.com/Graphmasters/osm-lanes)

@@ -1,5 +1,5 @@
 import { fetchWayFromOsmApi, type OsmWay } from 'osm-lanes'
-import { linesOf, matchEventRefined, recordWayOrientation, runChecks, type AnalysisResult, type AxisOrder, type Finding } from '../src/index'
+import { linesOf, matchEventRefined, recordWayOrientation, runChecks, type AnalysisResult, type AxisOrder, type Finding, type RoadEvent } from '../src/index'
 import { formatBytes, h } from './dom'
 import { fetchHighwaysInBbox, fetchHighwaysNear, nearestWay } from './osm'
 import { renderInspector, showReversed, type InspectorState, type Tab } from './inspector'
@@ -248,12 +248,17 @@ async function runXsd(files: File[], main: string) {
 const AUTO_MATCH_DELAY_MS = 250
 let autoMatch: ReturnType<typeof setTimeout> | undefined
 
+/** The event the inspector shows: the selected record, or the overall record of a situation. */
+const currentEvent = (): RoadEvent | undefined => state.overall ?? (result && state.index !== null ? result.events[state.index] : undefined)
+
 function select(i: number | null, fromList: boolean) {
   if (i !== null && !result?.events[i]) return // no file is open (one is loading), or this is not one of its records
   matchAbort?.abort()
   wayAbort?.abort()
   clearTimeout(autoMatch)
   state.index = i
+  state.overall = undefined
+  void roadMap.showOverall(null, false)
   state.xml = { status: 'idle' }
   state.match = { status: 'idle' }
   state.way = { status: 'idle' }
@@ -271,6 +276,21 @@ function select(i: number | null, fromList: boolean) {
     state.match = { status: 'loading', note: 'Reading road tiles…' }
     autoMatch = setTimeout(() => void runMatch(), AUTO_MATCH_DELAY_MS)
   }
+  render()
+}
+
+/**
+ * Opens the overall record of a situation in the inspector and highlights it on the map. It is not one of
+ * the file's records: it has no place in the list, and no match, QA or lane tab.
+ */
+function selectOverall(situationId: string) {
+  const overall = result?.situations.find((s) => s.id === situationId)?.overall
+  if (!overall) return
+  select(null, false)
+  state.overall = overall
+  if (state.tab === 'qa' || state.tab === 'lanes' || state.tab === 'match') state.tab = 'record'
+  void roadMap.showOverall(overall, true)
+  if (state.tab === 'xml') void loadXml('record')
   render()
 }
 
@@ -310,16 +330,16 @@ function render() {
       const i = idIndex.get(id)
       if (i !== undefined) select(i, true)
     },
+    selectOverall,
   })
 }
 
 async function loadXml(which: 'record' | 'situation') {
-  const e = result && state.index !== null ? result.events[state.index] : undefined
+  const e = currentEvent()
   if (!e) return
   const span = which === 'record' ? e.span : e.situationSpan
-  const index = state.index
   const id = loadId
-  const current = () => id === loadId && state.index === index // the same record of the same file is still selected
+  const current = () => id === loadId && currentEvent() === e // the same record of the same file is still selected
   state.xml = { status: 'loading' }
   render()
   try {
@@ -671,7 +691,7 @@ document.addEventListener('click', (e) => {
 
 window.addEventListener('keydown', (e) => {
   if (privacyDialog.open || urlDialog.open) return // Esc closes the dialog, not the selection.
-  if (e.key === 'Escape' && state.index !== null && !(e.target instanceof HTMLInputElement)) select(null, false)
+  if (e.key === 'Escape' && (state.index !== null || state.overall) && !(e.target instanceof HTMLInputElement)) select(null, false)
 })
 
 setMode('records')

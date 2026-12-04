@@ -13,6 +13,9 @@
   --code-bg: #f0f2f4;
   /* Background behind osm-lanes graphics, which use fixed light-theme colours. */
   --graphic-bg: transparent;
+  /* Type colours of the map (TYPE_COLORS) for text; the dark theme lightens those that are too dark to read. */
+  --type-restriction: #0f766e;
+  --type-laneRestriction: #0369a1;
   color-scheme: light dark;
 }
 
@@ -31,6 +34,8 @@
     --select: #233249;
     --code-bg: #2b3138;
     --graphic-bg: #f5f6f8;
+    --type-restriction: #2dd4bf;
+    --type-laneRestriction: #38bdf8;
   }
 }
 
@@ -352,8 +357,14 @@ ul.compact li {
 .badge.type-fullClosure {
   color: #c8102e;
 }
+.badge.type-restriction {
+  color: var(--type-restriction);
+}
 .badge.type-partialClosure {
   color: #e8740c;
+}
+.badge.type-laneRestriction {
+  color: var(--type-laneRestriction);
 }
 .badge.type-roadworks {
   color: #7b4fc9;
@@ -630,6 +641,62 @@ table.tags td {
 table.tags th {
   font-weight: 500;
   white-space: nowrap;
+}
+
+table.lane-restrictions {
+  width: auto;
+}
+
+/* Restrictions block: the lead-in heads the list of vehicle characteristics right below it. */
+p.restricted-for {
+  margin: 6px 0 0;
+  color: var(--type-restriction);
+  font-weight: 600;
+}
+dl.restricted-list {
+  margin-top: 2px;
+  padding-left: 8px;
+  border-left: 2px solid var(--type-restriction);
+}
+p.scope-warning {
+  margin: 4px 0;
+  font-size: 12px;
+}
+.tab-body h4.limits-title {
+  margin: 8px 0 2px;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+/* Small label in a record-list row; must fit the fixed 46 px row height. */
+.tag {
+  display: inline-block;
+  margin-right: 4px;
+  padding: 0 4px;
+  border-radius: 3px;
+  font-size: 10px;
+  line-height: 14px;
+  color: var(--warn);
+  border: 1px solid currentColor;
+  vertical-align: 1px;
+}
+
+/* Explicit validity periods inside the overall window (Record tab). */
+.timeline {
+  position: relative;
+  height: 6px;
+  margin: 2px 0 10px;
+  border-radius: 3px;
+  background: var(--bg-2);
+  border: 1px solid var(--border);
+  overflow: hidden;
+}
+
+.timeline span {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: var(--accent);
 }
 
 table.cands tr.chosen {

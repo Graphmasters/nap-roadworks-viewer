@@ -1,15 +1,23 @@
 // Left panel, "Records" section: filters and a virtualised list (feeds can have 60 000+ records).
 
-import { LANE_CATEGORIES, laneCategoriesOf, type AnalysisResult, type LaneCategory, type Passability, type RestrictionType, type RoadEvent } from '../src/index'
+import { isActiveAt, LANE_CATEGORIES, laneCategoriesOf, type AnalysisResult, type LaneCategory, type Passability, type RestrictionType, type RoadEvent, type ValidityInfo } from '../src/index'
 import { clear, h } from './dom'
 import { laneCategoryIcon } from './lane-icons'
 import { TYPE_COLORS } from './map'
+import { hasWeightOrWidthLimit, limitTooltip, restrictionFilterKeeps, scopeTooltip, type RestrictionFilter } from './restrictions'
 
 export interface RecordFilter {
   types: Set<RestrictionType>
   passability: Passability | 'any'
   location: 'any' | 'drawn' | 'not-drawn' | 'openlr'
   activeNow: boolean
+  /**
+   * `yes`: records whose `vehicleScope.limited` is true (a restriction); `no`: every other record
+   * (`vehicleScope` missing or `limited` false); `limit`: records with a weight or width limit in a
+   * `laneRestriction`, whether or not they are restrictions.
+   */
+  restriction: RestrictionFilter
+  schedule: 'any' | ValidityInfo['schedule']
   text: string
   /** Lane configurations; a record matches when it has any of them. Empty = no lane filter. */
   lanes: Set<LaneCategory>
@@ -17,7 +25,9 @@ export interface RecordFilter {
 
 export const TYPE_LABEL: Record<RestrictionType, string> = {
   fullClosure: 'Full closure',
+  restriction: 'Restriction',
   partialClosure: 'Partial closure',
+  laneRestriction: 'Lane restrictions',
   roadworks: 'Roadworks',
   unknown: 'Other / unknown',
 }
@@ -46,18 +56,31 @@ function filterSelect<T extends string>(label: string, options: Array<[value: T,
   return el
 }
 
+/** Per-event flags, computed once per result so filtering and painting allocate nothing per row. */
+const RESTRICTION = 1
+const SCHEDULED = 2
+const LIMIT = 4
+
 export class RecordList {
   readonly filter: RecordFilter = {
-    types: new Set(['fullClosure', 'partialClosure', 'roadworks', 'unknown']),
+    types: new Set(Object.keys(TYPE_LABEL) as RestrictionType[]),
     passability: 'any',
     location: 'any',
     activeNow: false,
+    restriction: 'any',
+    schedule: 'any',
     text: '',
     lanes: new Set(),
   }
   private result: AnalysisResult | null = null
   /** Lane categories per event index. */
   private laneCats: LaneCategory[][] = []
+  /** RESTRICTION | SCHEDULED | LIMIT per event index. */
+  private flags = new Uint8Array(0)
+  /** Tooltip of the `restriction` tag per event index. */
+  private scopeTips: Array<string | undefined> = []
+  /** Tooltip of the `limit` tag per event index. */
+  private limitTips: Array<string | undefined> = []
   /** The search box's text as typed; `filter.text` is its trimmed, lower-case form. */
   private searchText = ''
   private searchTimer: ReturnType<typeof setTimeout> | undefined
@@ -88,6 +111,16 @@ export class RecordList {
     this.result = r
     this.selected = null
     this.laneCats = r ? r.events.map((e) => laneCategoriesOf(e.laneCodes)) : []
+    const events = r?.events ?? []
+    this.flags = new Uint8Array(events.length)
+    this.scopeTips = []
+    this.limitTips = []
+    events.forEach((e, i) => {
+      const limit = hasWeightOrWidthLimit(e.vehicleScope)
+      this.flags[i] = (e.vehicleScope?.limited ? RESTRICTION : 0) | (e.validity.schedule === 'scheduled' ? SCHEDULED : 0) | (limit ? LIMIT : 0)
+      this.scopeTips.push(e.vehicleScope?.limited ? scopeTooltip(e.vehicleScope) : undefined)
+      this.limitTips.push(limit ? limitTooltip(e.vehicleScope) : undefined)
+    })
     this.filter.lanes.clear()
     this.renderControls()
     this.apply()
@@ -136,6 +169,43 @@ export class RecordList {
         this.apply()
       },
     )
+    let restricted = 0
+    let scheduled = 0
+    let limited = 0
+    for (const f of this.flags) {
+      if (f & RESTRICTION) restricted++
+      if (f & SCHEDULED) scheduled++
+      if (f & LIMIT) limited++
+    }
+    const total = this.flags.length
+    const n = (x: number) => x.toLocaleString('en')
+    const restr = filterSelect<RecordFilter['restriction']>(
+      'Restriction',
+      [
+        ['any', 'restriction or not'],
+        ['yes', `restriction (${n(restricted)})`],
+        ['no', `no restriction (${n(total - restricted)})`],
+        ['limit', `weight or width limit (${n(limited)})`],
+      ],
+      this.filter.restriction,
+      (v) => {
+        this.filter.restriction = v
+        this.apply()
+      },
+    )
+    const sched = filterSelect<RecordFilter['schedule']>(
+      'Validity',
+      [
+        ['any', 'any validity'],
+        ['continuous', `continuous (${n(total - scheduled)})`],
+        ['scheduled', `scheduled (${n(scheduled)})`],
+      ],
+      this.filter.schedule,
+      (v) => {
+        this.filter.schedule = v
+        this.apply()
+      },
+    )
     const active = h('input', { type: 'checkbox', checked: this.filter.activeNow })
     active.addEventListener('change', () => {
       this.filter.activeNow = active.checked
@@ -146,12 +216,13 @@ export class RecordList {
     search.addEventListener('input', () => {
       this.searchText = search.value
       clearTimeout(this.searchTimer)
+      // Reads this.searchText, not search.value: the box may have been rebuilt for another file by then.
       this.searchTimer = setTimeout(() => {
         this.filter.text = this.searchText.trim().toLowerCase()
         this.apply()
       }, 200)
     })
-    this.controls.append(chips, h('div', { class: 'row' }, pass, loc, h('label', { class: 'chip' }, active, 'active now')), this.laneControls() ?? '', search)
+    this.controls.append(chips, h('div', { class: 'row' }, pass, loc, restr, sched, h('label', { class: 'chip', title: 'Hides records that are not in force now. Records whose schedule cannot be evaluated stay visible.' }, active, 'active now')), this.laneControls() ?? '', search)
   }
 
   /** Lane-configuration chips, only when the feed has lane status codes. */
@@ -190,11 +261,11 @@ export class RecordList {
     if (f.location === 'drawn' && !e.geometry) return false
     if (f.location === 'not-drawn' && e.geometry) return false
     if (f.location === 'openlr' && !e.openlr.length) return false
-    if (f.activeNow) {
-      const from = e.validFrom ? Date.parse(e.validFrom) : -Infinity
-      const to = e.validTo ? Date.parse(e.validTo) : Infinity
-      if (!(from <= now && now <= to)) return false
-    }
+    const flags = this.flags[i]!
+    if (!restrictionFilterKeeps(f.restriction, !!(flags & RESTRICTION), !!(flags & LIMIT))) return false
+    if (f.schedule !== 'any' && !!(flags & SCHEDULED) !== (f.schedule === 'scheduled')) return false
+    // 'unknown' stays visible: a schedule the viewer cannot evaluate is not evidence of inactivity.
+    if (f.activeNow && isActiveAt(e.validity, now) === 'no') return false
     if (f.text) {
       const hay = `${e.id} ${e.situationId} ${e.roadNumber ?? ''} ${e.roadName ?? ''} ${e.description ?? ''} ${e.recordType ?? ''} ${e.managementTypes.join(' ')}`.toLowerCase()
       if (!hay.includes(f.text)) return false
@@ -250,11 +321,19 @@ export class RecordList {
       const e = r.events[i]!
       const p = r.recordPassability[e.id]
       const title = [e.roadNumber, e.description ?? e.recordType].filter(Boolean).join(' · ') || e.id
+      const flags = this.flags[i]!
       const row = h(
         'div',
         { class: `rec${i === this.selected ? ' selected' : ''}`, role: 'option', 'aria-selected': i === this.selected ? 'true' : 'false', title: e.id },
         h('span', { class: 'swatch', style: `background:${TYPE_COLORS[e.type]}` }),
-        h('span', { class: 'rec-main' }, h('span', { class: 'rec-title' }, title), h('span', { class: 'rec-sub' }, `${e.id}${e.geometry ? '' : ' · not drawable'}`)),
+        h('span', { class: 'rec-main' }, h('span', { class: 'rec-title' }, title), h(
+            'span',
+            { class: 'rec-sub' },
+            flags & RESTRICTION ? h('span', { class: 'tag', title: this.scopeTips[i] }, 'restriction') : null,
+            flags & LIMIT ? h('span', { class: 'tag', title: this.limitTips[i] }, 'limit') : null,
+            flags & SCHEDULED ? h('span', { class: 'tag', title: 'In force only at certain times' }, 'schedule') : null,
+            `${e.id}${e.geometry ? '' : ' · not drawable'}`,
+          )),
         p ? h('span', { class: `pass ${p.classification}` }, PASS_LABEL[p.classification]) : null,
       )
       row.addEventListener('click', () => this.onSelect(i))

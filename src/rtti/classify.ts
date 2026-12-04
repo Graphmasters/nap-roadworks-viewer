@@ -1,8 +1,12 @@
 // Assigns each situation to one RTTI 5-Star use case (https://tisa.org/rtti-5-star-rating-specification/,
 // §3.5 roadworks, §3.6 road closures) or marks it out of scope with a reason.
 //
-// Closure: at least one record closes the road or carriageway (all lanes in a direction).
-// Roadworks: otherwise, a works record, or a lane restriction caused by roadworks.
+// Closure: at least one record closes the road or carriageway (all lanes in a direction). A closure
+// that the record limits to some vehicles (type `restriction`, basis `vehicleScope`) counts as a
+// closure here: it is a roadClosed record. (The vehicle classification criterion counts only the
+// records that name vehicles, whatever their type; see assess.ts.) A restriction without a closure
+// (basis `weightLimit`, a weight limit for the whole carriageway) reports no closure and is not one.
+// Roadworks: otherwise, a works record, or a partial closure caused by roadworks.
 // Planned vs unplanned: `urgentRoadworks`, else the lead time between creation and start
 // (assumption: under PLANNED_LEAD_TIME_H hours is unplanned, see §3.5 "scheduled unplanned").
 
@@ -20,6 +24,16 @@ export interface SituationClass {
 
 const WORKS_CAUSES = /roadmaintenance|roadworks|construction|maintenance/i
 
+/**
+ * A record that reports a closure for the RTTI use cases: a full closure, or a restriction that is a
+ * closure for vehicles with certain characteristics. A restriction that rests only on a weight limit
+ * (basis `weightLimit`) reports no closure.
+ */
+export const isRttiClosure = (e: RoadEvent): boolean => e.type === 'fullClosure' || (e.type === 'restriction' && e.typeBasis === 'vehicleScope')
+
+/** A closure published with a closure management type, not only implied by lane status. */
+export const isRttiClosureViaType = (e: RoadEvent): boolean => isRttiClosure(e) && e.typeBasis !== 'laneStatus'
+
 function isWorks(e: RoadEvent): boolean {
   return (e.recordType !== undefined && WORKS_RECORD_TYPES.has(e.recordType)) || e.workTypes.length > 0
 }
@@ -31,7 +45,7 @@ function ms(s: string | undefined): number {
 /** Earliest creation (or first supplier version) and earliest start over the records. */
 function leadTimeH(records: RoadEvent[]): number | undefined {
   const created = records.map((e) => ms(e.createdAt ?? e.firstSupplierVersionTime)).filter((v) => !Number.isNaN(v))
-  const start = records.map((e) => ms(e.validFrom)).filter((v) => !Number.isNaN(v))
+  const start = records.map((e) => ms(e.validity.from)).filter((v) => !Number.isNaN(v))
   if (!created.length || !start.length) return undefined
   return (Math.min(...start) - Math.min(...created)) / 3_600_000
 }
@@ -53,7 +67,7 @@ export function classifySituations(situations: Situation[], events: RoadEvent[])
       out.push({ situationId: s.id, outOfScope: 'situation without records' })
       continue
     }
-    const closure = recs.some((e) => e.type === 'fullClosure')
+    const closure = recs.some(isRttiClosure)
     const works = recs.some(isWorks)
     const worksCaused = recs.some((e) => e.type === 'partialClosure' && WORKS_CAUSES.test(e.causeType ?? ''))
     if (!closure && recs.some((e) => e.mobilityType === 'mobile')) {
@@ -70,7 +84,7 @@ export function classifySituations(situations: Situation[], events: RoadEvent[])
       out.push({
         situationId: s.id,
         outOfScope: recs.some((e) => e.type === 'partialClosure')
-          ? 'lane restriction without a roadworks cause (no works record or roadworks causeType)'
+          ? 'partial closure without a roadworks cause (no works record or roadworks causeType)'
           : `not roadworks or a closure (${types})`,
       })
       continue

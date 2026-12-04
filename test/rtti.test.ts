@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { analyseDatex, decodeOpenlr, normaliseFrc, RTTI_SPEC_URL, sourceFromBytes, type AnalysisResult, type RttiUseCase } from '../src/index'
+import { analyseDatex, classifySituations, decodeOpenlr, normaliseFrc, RTTI_SPEC_URL, sourceFromBytes, type AnalysisResult, type RttiUseCase } from '../src/index'
 import {
   LINE_A,
   V2_ALL_LANES,
@@ -17,6 +17,15 @@ import {
   v3Lrp,
   v3Record,
   v3Situation,
+  LINE_C,
+  CARRIAGEWAY_WEIGHT_IMPACT,
+  V2_WEIGHT_CLOSURE,
+  v2Period,
+  v2Rec,
+  v2ClosureRec,
+  v2Impact,
+  v2LaneRestriction,
+  V2_LORRY_OVER_12,
 } from './fixtures'
 
 const run = (xml: string) => analyseDatex(sourceFromBytes(xml))
@@ -152,6 +161,18 @@ describe('RTTI 5-Star indicators', () => {
     expect(ceiling(r, 'plannedRoadworks', 'correctness')).toBe(0)
   })
 
+  it('does not call alternating traffic on a reversible lane a closed direction', async () => {
+    const works = (id: string, lanes: string) => run(v2Doc(v2Situation(id, v2Rec(`${id}-W`, LINE_A, { impact: v2Impact(lanes) }))))
+    // `w2x`: one lane shared by both directions in turn. It keeps the direction passable, so it is roadworks.
+    const alternating = await works('A-1', 'w2x')
+    expect(recordsWith(alternating, 'RTTI-TERM-01')).toEqual([])
+    expect(ceiling(alternating, 'plannedRoadworks', 'terminology')).toBe(5)
+    // `xx2xo`: every lane of the oncoming side closed, no reversible lane.
+    const closedSide = await works('A-2', 'xx2xo')
+    expect(recordsWith(closedSide, 'RTTI-TERM-01')).toEqual(['A-2-W'])
+    expect(ceiling(closedSide, 'plannedRoadworks', 'terminology')).toBe(2)
+  })
+
   it('measures outdated records against publicationTime', async () => {
     const ended = (to: string) =>
       run(v2Doc(v2Situation('O-1', v2Record('O-1-W', line(LINE_A), '', { from: '2026-04-10T00:00:00+02:00', to, created: '2026-04-01T00:00:00+02:00' }))))
@@ -167,6 +188,105 @@ describe('RTTI 5-Star indicators', () => {
     const noEnd = await run(v2Doc(v2Situation('V-1', v2Record('V-1-W', line(LINE_A), '', { to: '' }))))
     expect(recordsWith(noEnd, 'RTTI-VAL-01')).toEqual(['V-1-W'])
     expect(ceiling(noEnd, 'plannedRoadworks', 'validity')).toBe(0)
+  })
+
+  it('flags a closure that is only implied by lane status, and does not take a weight limit for a closure management type', async () => {
+    // L closes all lanes by its lane status; W only limits the weight for the whole carriageway. W is no
+    // closure, so the situation has no closure published with a closure management type.
+    const weightOnly = await run(
+      v2Doc(v2Situation('Q-1', v2Rec('Q-1-L', LINE_C, { impact: v2Impact('x2x') }), v2Rec('Q-1-W', LINE_C, { impact: CARRIAGEWAY_WEIGHT_IMPACT }))),
+    )
+    expect(weightOnly.events.map((e) => [e.id, e.type, e.typeBasis])).toEqual([
+      ['Q-1-L', 'fullClosure', 'laneStatus'],
+      ['Q-1-W', 'restriction', 'weightLimit'],
+    ])
+    expect(recordsWith(weightOnly, 'RTTI-SPEC-01')).toEqual(['Q-1-L'])
+    expect(weightOnly.findings.find((f) => f.ruleId === 'RTTI-SPEC-01')!.message).toContain('only implied by lane status')
+
+    // A closure management type in the same situation is the encoding the profile asks for.
+    const withType = await run(v2Doc(v2Situation('Q-2', v2Rec('Q-2-L', LINE_C, { impact: v2Impact('x2x') }), v2ClosureRec('Q-2-C', LINE_C))))
+    expect(recordsWith(withType, 'RTTI-SPEC-01')).toEqual([])
+
+    // One situation with a closure management type and one with lane status only: two encodings.
+    const twoWays = await run(v2Doc(v2Situation('Q-3', v2ClosureRec('Q-3-C', LINE_C)), v2Situation('Q-4', v2Rec('Q-4-L', LINE_C, { impact: v2Impact('x2x') }))))
+    expect(twoWays.findings.find((f) => f.ruleId === 'RTTI-SPEC-02')!.message).toBe('Closures are encoded in two ways: 1 with a closure management type, 1 only through lane status.')
+  })
+
+  it('counts closed lanes with a stated passage (DQ-RW-003) as an internal contradiction only', async () => {
+    const pair = (id: string, impact: string) => run(v2Doc(v2Situation(id, v2Rec(`${id}-W`, LINE_C, { impact }), v2ClosureRec(`${id}-C`, LINE_C, { cause: `${id}-W` }))))
+    const clean = await pair('R-0', v2Impact('x2x'))
+    const bad = await pair('R-1', v2Impact('x2x', v2LaneRestriction('allLanesCompleteCarriageway', '3.5'), '3.5'))
+    expect(clean.passability).toEqual([])
+    expect(bad.passability.map((f) => f.ruleId)).toEqual(['DQ-RW-003'])
+    expect(bad.rtti!.recordUseCase).toEqual({ 'R-1-W': 'plannedClosure', 'R-1-C': 'plannedClosure' })
+
+    // Both records contradict themselves, so no record is free of contradictions.
+    expect(ceiling(clean, 'plannedClosure', 'correctness')).toBe(5)
+    expect(ceiling(bad, 'plannedClosure', 'correctness')).toBeLessThan(5)
+    expect(criterion(bad, 'plannedClosure', 'correctness').ruleIds).toContain('DQ-RW-003')
+    for (const id of ['R-1-W', 'R-1-C']) {
+      const n = bad.rtti!.recordNotes[id]!.filter((x) => x.criterion === 'correctness')
+      expect(n.map((x) => [x.text.startsWith('Internal contradiction (DQ-RW-003)'), x.ruleIds])).toEqual([[true, ['DQ-RW-003']]])
+    }
+    // It does not conflict with the TISA definitions of roadworks and closures: terminology stays as it was.
+    expect(ceiling(bad, 'plannedClosure', 'terminology')).toBe(ceiling(clean, 'plannedClosure', 'terminology'))
+    expect(criterion(bad, 'plannedClosure', 'terminology').ruleIds).not.toContain('DQ-RW-003')
+    expect(bad.rtti!.recordNotes['R-1-C']!.some((x) => x.criterion === 'terminology')).toBe(false)
+  })
+
+  // Pin: the vehicle-scope and validity rework must not move any RTTI score.
+  it('scores validity and vehicle classes as before the vehicle-scope and validity rework', async () => {
+    // V3_RICH: recurring periods and a forVehiclesWithCharacteristicsOf selector give 5★.
+    const rich = await run(V3_RICH)
+    expect(ceiling(rich, 'plannedRoadworks', 'validity')).toBe(5)
+    expect(ceiling(rich, 'plannedClosure', 'validity')).toBe(5)
+    expect(ceiling(rich, 'plannedRoadworks', 'vehicleClassification')).toBe(5)
+
+    // A weight limit of the German roadworks profiles is not a vehicle classification, on works or on a closure.
+    const weight = await run(v2Doc(v2Situation('W-0', v2Rec('W-0-W', LINE_C, { impact: CARRIAGEWAY_WEIGHT_IMPACT }))))
+    // On a record that reports no closure the weight limit makes a restriction, but no closure: the
+    // situation stays a roadworks situation for RTTI.
+    expect(weight.events[0]).toMatchObject({ type: 'restriction', typeBasis: 'weightLimit' })
+    expect(weight.events[0]!.vehicleScope?.limited).toBe(true)
+    expect(classifySituations(weight.situations, weight.events)).toMatchObject([{ useCase: 'plannedRoadworks' }])
+    expect(ceiling(weight, 'plannedRoadworks', 'vehicleClassification')).toBe(2)
+    expect(ceiling(weight, 'plannedRoadworks', 'validity')).toBe(2)
+    // V2_WEIGHT_CLOSURE is a restriction now; RTTI checks still rate it as a closure.
+    const weightClosure = await run(V2_WEIGHT_CLOSURE)
+    expect(weightClosure.events[0]!.type).toBe('restriction')
+    expect(ceiling(weightClosure, 'plannedClosure', 'validity')).toBe(2)
+
+    // A validPeriod that only repeats the overall window still shows the schedule capability.
+    const redundant = await run(
+      v2Doc(
+        v2Situation(
+          'W-1',
+          v2Rec('W-1-W', LINE_C, { impact: CARRIAGEWAY_WEIGHT_IMPACT, periods: v2Period('2026-06-10T00:00:00+02:00', '2026-06-20T00:00:00+02:00', '<recurringDayWeekMonthPeriod/>') }),
+        ),
+      ),
+    )
+    expect(redundant.events[0]!.validity.schedule).toBe('continuous')
+    expect(ceiling(redundant, 'plannedRoadworks', 'validity')).toBe(5)
+    expect(ceiling(redundant, 'plannedRoadworks', 'vehicleClassification')).toBe(2)
+
+    // Vehicles involved (vehicleCharacteristics) count as a vehicle classification, as before.
+    const involved = await run(v2Doc(v2Situation('W-2', v2Rec('W-2-W', LINE_C, { after: '<vehicleCharacteristics><vehicleType>lorry</vehicleType></vehicleCharacteristics>' }))))
+    expect(involved.rtti!.recordUseCase['W-2-W']).toBe('plannedRoadworks')
+    expect(involved.events[0]!.vehicleScope?.sources).toEqual(['vehicleCharacteristics'])
+    expect(ceiling(involved, 'plannedRoadworks', 'vehicleClassification')).toBe(5)
+
+    // A selector with content the viewer does not read: the old code counted any text leaf, so 5★ stays.
+    const unread = await run(
+      v2Doc(
+        v2Situation(
+          'W-3',
+          v2Rec('W-3-W', LINE_C, { after: '<forVehiclesWithCharacteristicsOf><emissions><emissionClassificationEuro>euro5</emissionClassificationEuro></emissions></forVehiclesWithCharacteristicsOf>' }),
+        ),
+      ),
+    )
+    expect(unread.rtti!.recordUseCase['W-3-W']).toBe('plannedRoadworks')
+    expect(unread.events[0]!.vehicleScope?.summary).toEqual(['criteria not interpreted'])
+    expect(ceiling(unread, 'plannedRoadworks', 'vehicleClassification')).toBe(5)
   })
 
   it('explains per record which criteria it holds down and why', async () => {
@@ -197,6 +317,72 @@ describe('RTTI 5-Star indicators', () => {
     const r = await run(V3_DIRECTIONS)
     expect(JSON.parse(JSON.stringify(r.rtti))).toEqual(r.rtti)
     expect(structuredClone(r.events.map((e) => e.openlr))).toEqual(r.events.map((e) => e.openlr))
+  })
+})
+
+// RTTI indicators treat a restriction (a closure for vehicles with certain characteristics) as a
+// closure: it is a roadClosed record. A lane restriction does not change the RTTI scope.
+describe('RTTI indicators for restrictions and lane restrictions', () => {
+  /** One situation with one closure record; `from` before the creation time (2026-04-01) makes it unplanned. */
+  const closure = (o: { vehicles?: string; impact?: string; from?: string } = {}) => run(v2Doc(v2Situation('X-1', v2ClosureRec('X-1-C', LINE_C, o))))
+  const WEIGHT = v2Impact(undefined, v2LaneRestriction('allLanesCompleteCarriageway', '12000.0'))
+  const UNPLANNED = '2026-03-01T00:00:00+01:00'
+
+  it('puts a situation whose only closure is a restriction into a closure use case', async () => {
+    for (const [from, uc] of [[undefined, 'plannedClosure'], [UNPLANNED, 'unplannedClosure']] as const) {
+      for (const o of [{ vehicles: V2_LORRY_OVER_12 }, { impact: WEIGHT }]) {
+        const r = await closure({ ...o, from })
+        expect(r.events[0]!.type).toBe('restriction')
+        expect(classifySituations(r.situations, r.events)).toEqual([expect.objectContaining({ situationId: 'X-1', useCase: uc })])
+        expect(r.rtti!.recordUseCase['X-1-C']).toBe(uc)
+      }
+    }
+  })
+
+  it('rates a restriction like the same closure without the vehicle limit', async () => {
+    for (const from of [undefined, UNPLANNED]) {
+      const control = await closure({ from })
+      expect(control.events[0]!.type).toBe('fullClosure')
+
+      // A weight limit is not a vehicle classification: every criterion and note stays the same.
+      const weight = await closure({ impact: WEIGHT, from })
+      expect(weight.events[0]!.type).toBe('restriction')
+      expect(weight.passability).toEqual([])
+      expect(weight.rtti!.useCases).toEqual(control.rtti!.useCases)
+      expect(weight.rtti!.recordUseCase).toEqual(control.rtti!.recordUseCase)
+      expect(weight.rtti!.recordNotes).toEqual(control.rtti!.recordNotes)
+
+      // A vehicle selector is a vehicle classification, so only that criterion may differ. Only the
+      // unplanned closure use case has it.
+      const named = await closure({ vehicles: V2_LORRY_OVER_12, from })
+      expect(named.events[0]!.type).toBe('restriction')
+      const withoutVehicles = (r: AnalysisResult) => r.rtti!.useCases.map((u) => ({ ...u, criteria: u.criteria.filter((c) => c.id !== 'vehicleClassification') }))
+      expect(withoutVehicles(named)).toEqual(withoutVehicles(control))
+      expect(named.rtti!.recordUseCase).toEqual(control.rtti!.recordUseCase)
+      if (from) {
+        expect(ceiling(control, 'unplannedClosure', 'vehicleClassification')).toBe(2)
+        expect(ceiling(named, 'unplannedClosure', 'vehicleClassification')).toBe(5)
+      } else expect(named.rtti!.useCases).toEqual(control.rtti!.useCases)
+    }
+  })
+
+  it('does not change the RTTI scope for a lane restriction', async () => {
+    const lane1 = v2Impact(undefined, v2LaneRestriction('lane1', '3.5'))
+    // A works record stays roadworks.
+    const works = await run(v2Doc(v2Situation('X-2', v2Rec('X-2-W', LINE_C, { impact: lane1 }))))
+    const worksControl = await run(v2Doc(v2Situation('X-2', v2Rec('X-2-W', LINE_C))))
+    expect(works.events[0]!.type).toBe('laneRestriction')
+    expect(works.rtti!.recordUseCase).toEqual(worksControl.rtti!.recordUseCase)
+    expect(works.rtti!.recordUseCase['X-2-W']).toBe('plannedRoadworks')
+    expect(classifySituations(works.situations, works.events)).toEqual(classifySituations(worksControl.situations, worksControl.events))
+
+    // Another record type stays out of scope, for the same reason.
+    const other = await run(v2Doc(v2Situation('X-3', v2Rec('X-3-A', LINE_C, { type: 'AbnormalTraffic', impact: lane1 }))))
+    const otherControl = await run(v2Doc(v2Situation('X-3', v2Rec('X-3-A', LINE_C, { type: 'AbnormalTraffic' }))))
+    expect(other.events[0]!.type).toBe('laneRestriction')
+    expect(other.rtti!.recordUseCase['X-3-A']).toBeUndefined()
+    expect(other.rtti!.notRated).toEqual(otherControl.rtti!.notRated)
+    expect(classifySituations(other.situations, other.events)).toEqual(classifySituations(otherControl.situations, otherControl.events))
   })
 })
 

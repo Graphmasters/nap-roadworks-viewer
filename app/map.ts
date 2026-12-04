@@ -73,9 +73,18 @@ function directionIcon(color = '#0b3d91'): ImageData {
 
 export const TYPE_COLORS: Record<RoadEvent['type'], string> = {
   fullClosure: '#c8102e',
+  restriction: '#0f766e',
   partialClosure: '#e8740c',
+  laneRestriction: '#0369a1',
   roadworks: '#7b4fc9',
   unknown: '#6b7280',
+}
+
+/** A `match` on the feature's type (`t`) with one branch per type; anything else falls back to `unknown`. */
+function byType(value: (type: RoadEvent['type']) => string): maplibregl.ExpressionSpecification {
+  const branches = (Object.keys(TYPE_COLORS) as RoadEvent['type'][]).filter((t) => t !== 'unknown').flatMap((t) => [t, value(t)])
+  // The spread hides from TypeScript that there is at least one branch, so the tuple type cannot be checked.
+  return ['match', ['get', 't'], ...branches, value('unknown')] as unknown as maplibregl.ExpressionSpecification
 }
 
 export type MapMode = 'records' | 'osm'
@@ -91,6 +100,9 @@ export interface MapHandlers {
 const EVENTS = 'nrv-events'
 const SEL: maplibregl.ExpressionSpecification = ['boolean', ['feature-state', 'selected'], false]
 const WAY = 'nrv-way'
+/** The overall record of a situation while it is open in the inspector: not a record of the file, so not in EVENTS. */
+const OVERALL = 'nrv-overall'
+const OVERALL_COLOR = '#f59e0b'
 const CANDIDATES = 'nrv-candidates'
 /** The selected record's lines, for its direction chevrons (layout filters cannot read feature-state). */
 const SELECTED = 'nrv-selected'
@@ -152,6 +164,7 @@ export class RoadworksMap {
     this.map.addSource(CANDIDATES, { type: 'geojson', data: empty })
     this.map.addSource(EVENTS, { type: 'geojson', data: empty, promoteId: 'i' })
     this.map.addSource(SELECTED, { type: 'geojson', data: empty })
+    this.map.addSource(OVERALL, { type: 'geojson', data: empty })
     this.map.addSource(OPENLR, { type: 'geojson', data: empty })
 
     this.map.addLayer({
@@ -183,11 +196,33 @@ export class RoadworksMap {
       source: EVENTS,
       filter: ['==', ['geometry-type'], 'LineString'],
       paint: {
-        'line-color': ['match', ['get', 't'], 'fullClosure', TYPE_COLORS.fullClosure, 'partialClosure', TYPE_COLORS.partialClosure, 'roadworks', TYPE_COLORS.roadworks, TYPE_COLORS.unknown],
+        'line-color': byType((t) => TYPE_COLORS[t]),
         'line-width': ['interpolate', ['linear'], ['zoom'], 6, ['case', SEL, 4, 1.5], 12, ['case', SEL, 7, 3.5], 17, ['case', SEL, 12, 7]],
       },
       layout: { 'line-cap': 'round', 'line-join': 'round' },
     })
+    // The overall record of a situation, while it is open: a wide band under the records, so it shows what they belong to.
+    this.map.addLayer(
+      {
+        id: `${OVERALL}-band`,
+        type: 'line',
+        source: OVERALL,
+        filter: ['==', ['geometry-type'], 'LineString'],
+        paint: { 'line-color': OVERALL_COLOR, 'line-width': ['interpolate', ['linear'], ['zoom'], 6, 8, 12, 18, 17, 34], 'line-opacity': 0.5 },
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+      },
+      `${EVENTS}-casing`,
+    )
+    this.map.addLayer(
+      {
+        id: `${OVERALL}-point`,
+        type: 'circle',
+        source: OVERALL,
+        filter: ['==', ['geometry-type'], 'Point'],
+        paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 6, 10, 14, 18], 'circle-color': OVERALL_COLOR, 'circle-opacity': 0.5, 'circle-stroke-width': 2, 'circle-stroke-color': OVERALL_COLOR },
+      },
+      `${EVENTS}-casing`,
+    )
     // Conflicting passability: dashed overlay so the record does not look like a plain closure.
     this.map.addLayer({
       id: `${EVENTS}-conflict`,
@@ -205,7 +240,7 @@ export class RoadworksMap {
         'circle-radius': ['interpolate', ['linear'], ['zoom'], 6, ['case', SEL, 7, 3], 14, ['case', SEL, 10, 6]],
         'circle-color': '#ffffff',
         'circle-stroke-width': 2.5,
-        'circle-stroke-color': ['match', ['get', 't'], 'fullClosure', TYPE_COLORS.fullClosure, 'partialClosure', TYPE_COLORS.partialClosure, 'roadworks', TYPE_COLORS.roadworks, TYPE_COLORS.unknown],
+        'circle-stroke-color': byType((t) => TYPE_COLORS[t]),
       },
     })
     // Chevrons along the selected record show the direction of its line (vertex order).
@@ -217,7 +252,7 @@ export class RoadworksMap {
       source: SELECTED,
       layout: {
         ...DIRECTION_LAYOUT,
-        'icon-image': ['match', ['get', 't'], 'fullClosure', RECORD_DIRECTION_ICON('fullClosure'), 'partialClosure', RECORD_DIRECTION_ICON('partialClosure'), 'roadworks', RECORD_DIRECTION_ICON('roadworks'), RECORD_DIRECTION_ICON('unknown')],
+        'icon-image': byType(RECORD_DIRECTION_ICON),
       },
     })
     this.map.addLayer({
@@ -327,6 +362,28 @@ export class RoadworksMap {
     })
   }
 
+  /**
+   * Highlights the overall record of a situation while it is open in the inspector; null clears it. It is
+   * drawn apart from the records of the file, so it is neither selectable nor in the list.
+   */
+  async showOverall(e: RoadEvent | null, fit: boolean) {
+    await this.ready
+    const g = e?.geometry
+    const features: Feature[] = []
+    if (g?.type === 'MultiLineString') for (const c of g.coordinates) features.push({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: c } })
+    else if (g?.type === 'MultiPoint') for (const c of g.coordinates) features.push({ type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: c } })
+    else if (g) features.push({ type: 'Feature', properties: {}, geometry: g })
+    ;(this.map.getSource(OVERALL) as GeoJSONSource | undefined)?.setData({ type: 'FeatureCollection', features })
+    if (fit && e) this.fitCoords(coordsOf(e), 300)
+  }
+
+  private fitCoords(coords: number[][], duration: number) {
+    if (!coords.length) return
+    const b = new maplibregl.LngLatBounds()
+    for (const c of coords) b.extend(c as [number, number])
+    this.map.fitBounds(b, { padding: 80, maxZoom: 16, duration })
+  }
+
   fitEvents(events: RoadEvent[]) {
     const b = new maplibregl.LngLatBounds()
     let n = 0
@@ -346,14 +403,7 @@ export class RoadworksMap {
     if (index === null) return
     if (this.map.getSource(EVENTS)) this.map.setFeatureState({ source: EVENTS, id: index }, { selected: true })
     const e = this.events[index]
-    if (fit && e) {
-      const coords = coordsOf(e)
-      if (coords.length) {
-        const b = new maplibregl.LngLatBounds()
-        for (const c of coords) b.extend(c as [number, number])
-        this.map.fitBounds(b, { padding: 80, maxZoom: 16, duration: 300 })
-      }
-    }
+    if (fit && e) this.fitCoords(coordsOf(e), 300)
   }
 
   /** Highlights a way; `reversed` draws it (and its chevrons) against its node order. */

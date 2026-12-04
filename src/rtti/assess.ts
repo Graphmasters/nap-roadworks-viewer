@@ -23,7 +23,7 @@ import type {
   RttiUseCaseResult,
   Severity,
 } from '../model'
-import { classifySituations } from './classify'
+import { classifySituations, isRttiClosure, isRttiClosureViaType } from './classify'
 import {
   COMPASS,
   COMPASS_TOLERANCE_DEG,
@@ -321,9 +321,9 @@ export function assessRtti(result: Pick<AnalysisResult, 'meta' | 'situations' | 
   const dupKey = new Map<string, RoadEvent[]>()
   for (const e of events) {
     const line = linesOf(e.geometry)[0]
-    if (!line || !e.validFrom) continue
+    if (!line || !e.validity.from) continue
     const r = (p: number[]) => `${p[0]!.toFixed(4)},${p[1]!.toFixed(4)}`
-    const key = [e.recordType, e.managementTypes.join('+'), r(line[0]!), r(line[line.length - 1]!), e.validFrom, e.validTo].join('|')
+    const key = [e.recordType, e.managementTypes.join('+'), r(line[0]!), r(line[line.length - 1]!), e.validity.from, e.validity.to].join('|')
     let list = dupKey.get(key)
     if (!list) dupKey.set(key, (list = []))
     list.push(e)
@@ -479,7 +479,7 @@ export function assessRtti(result: Pick<AnalysisResult, 'meta' | 'situations' | 
           issues.push(`record type ${e.recordType} is not MaintenanceWorks or ConstructionWorks`)
         for (const w of e.workTypes) if (!RRP.workTypes.has(w)) issues.push(`work type "${w}" is not in the RRP-RTTI list`)
         for (const m of e.managementTypes) if (!RRP.managementTypes.has(m)) issues.push(`management type "${m}" is not in the RRP-RTTI list`)
-        const situationHasClosureType = (eventsBySituation.get(e.situationId) ?? []).some((x) => x.type === 'fullClosure' && x.typeBasis === 'managementType')
+        const situationHasClosureType = (eventsBySituation.get(e.situationId) ?? []).some(isRttiClosureViaType)
         if (e.type === 'fullClosure' && e.typeBasis === 'laneStatus' && !situationHasClosureType)
           issues.push('the closure is only implied by lane status; RRP-RTTI uses RoadOrCarriagewayOrLaneManagement with roadClosed / carriagewayClosures')
         if (e.laneDetail.laneUsageWithoutNumber) issues.push('laneUsage without laneNumber (RRP-RTTI: use them jointly)')
@@ -492,8 +492,8 @@ export function assessRtti(result: Pick<AnalysisResult, 'meta' | 'situations' | 
         }
       }
       // Per situation: a closure published with a closure management type, or only through lane status.
-      const closureSits = sits.map((c) => (eventsBySituation.get(c.situationId) ?? []).filter((e) => e.type === 'fullClosure')).filter((l) => l.length)
-      const viaType = closureSits.filter((l) => l.some((e) => e.typeBasis === 'managementType')).length
+      const closureSits = sits.map((c) => (eventsBySituation.get(c.situationId) ?? []).filter(isRttiClosure)).filter((l) => l.length)
+      const viaType = closureSits.filter((l) => l.some(isRttiClosureViaType)).length
       const viaLanes = closureSits.length - viaType
       let inconsistent = false
       if (viaType && viaLanes) {
@@ -668,9 +668,9 @@ export function assessRtti(result: Pick<AnalysisResult, 'meta' | 'situations' | 
     {
       const recIds = new Set(recs.map((e) => e.id))
       const bad = new Set<string>()
-      for (const id of flagged('SEM-002', 'LANE-003', 'DQ-RW-001', 'DQ-RW-002')) if (recIds.has(id)) bad.add(id)
+      for (const id of flagged('SEM-002', 'LANE-003', 'DQ-RW-001', 'DQ-RW-002', 'DQ-RW-003')) if (recIds.has(id)) bad.add(id)
       for (const f of findings) if ((f.ruleId === 'RTTI-TERM-01' || f.ruleId === 'RTTI-DIR-02') && f.recordIds?.[0] && recIds.has(f.recordIds[0])) bad.add(f.recordIds[0])
-      const contradictionRules = new Set(['SEM-002', 'LANE-003', 'DQ-RW-001', 'DQ-RW-002', 'RTTI-TERM-01', 'RTTI-DIR-02'])
+      const contradictionRules = new Set(['SEM-002', 'LANE-003', 'DQ-RW-001', 'DQ-RW-002', 'DQ-RW-003', 'RTTI-TERM-01', 'RTTI-DIR-02'])
       for (const f of [...baseFindings, ...findings])
         if (contradictionRules.has(f.ruleId))
           for (const id of f.recordIds ?? []) if (bad.has(id)) note(id, 'correctness', undefined, `Internal contradiction (${f.ruleId}): ${f.message}`, [f.ruleId])
@@ -680,7 +680,7 @@ export function assessRtti(result: Pick<AnalysisResult, 'meta' | 'situations' | 
         ceiling: levelAbove(pct, thresholds.correctnessPct),
         evidence: `${recs.length - bad.size} of ${recs.length} records (${pct.toFixed(1)} %) are free of internal contradictions.`,
         ...capIds(bad),
-        ruleIds: ['SEM-002', 'LANE-003', 'DQ-RW-001', 'DQ-RW-002', 'RTTI-TERM-01', 'RTTI-DIR-02'],
+        ruleIds: ['SEM-002', 'LANE-003', 'DQ-RW-001', 'DQ-RW-002', 'DQ-RW-003', 'RTTI-TERM-01', 'RTTI-DIR-02'],
         notes: ['Upper bound only: correctness against reality needs ground truth. FRC is unknown, so the looser percentages are used.'],
       })
     }
@@ -694,8 +694,8 @@ export function assessRtti(result: Pick<AnalysisResult, 'meta' | 'situations' | 
         const e = f.e
         const siblings = eventsBySituation.get(e.situationId) ?? []
         const attrs: Array<[string, boolean]> = [
-          ['start time', !!e.validFrom],
-          ['end time', !!e.validTo],
+          ['start time', !!e.validity.from],
+          ['end time', !!e.validity.to],
           ['polyline', !!f.line || f.projected],
           // Not checked counts as present: an upper bound must not assume the worst.
           ['direction', f.dir === 'unambiguous' || f.dir === 'not-checked'],
@@ -777,7 +777,7 @@ export function assessRtti(result: Pick<AnalysisResult, 'meta' | 'situations' | 
         crit('outdated', { kind: 'info', evidence: 'No publicationTime, so the age of ended records cannot be measured.' })
       else {
         const ended = recs
-          .map((e) => ({ e, ageH: (pubTime - ms(e.validTo)) / H }))
+          .map((e) => ({ e, ageH: (pubTime - ms(e.validity.to)) / H }))
           .filter((x) => x.ageH > 0)
           .sort((a, b) => b.ageH - a.ageH)
         const terminated = recs.filter((e) => e.operatorActionStatus === 'terminated' || e.operatorActionStatus === 'rejected')
@@ -867,14 +867,14 @@ export function assessRtti(result: Pick<AnalysisResult, 'meta' | 'situations' | 
     // Validity
     {
       // Capability: does the feed use schedules anywhere?
-      const usesSchedules = events.some((e) => e.hasPeriods)
+      const usesSchedules = events.some((e) => e.validity.declaresPeriods)
       const missing: RoadEvent[] = []
       for (const e of recs) {
-        const openEndOk = unplanned && !!e.validityStatus
-        if (!e.validFrom || (!e.validTo && !openEndOk)) {
+        const openEndOk = unplanned && !!e.validity.status
+        if (!e.validity.from || (!e.validity.to && !openEndOk)) {
           missing.push(e)
-          note(e.id, 'validity', 0, `Missing ${[!e.validFrom && 'overallStartTime', !e.validTo && 'overallEndTime'].filter(Boolean).join(' and ')}.`, ['RTTI-VAL-01'])
-          add('RTTI-VAL-01', 'warning', `Missing ${[!e.validFrom && 'overallStartTime', !e.validTo && 'overallEndTime'].filter(Boolean).join(' and ')}.`, e, {
+          note(e.id, 'validity', 0, `Missing ${[!e.validity.from && 'overallStartTime', !e.validity.to && 'overallEndTime'].filter(Boolean).join(' and ')}.`, ['RTTI-VAL-01'])
+          add('RTTI-VAL-01', 'warning', `Missing ${[!e.validity.from && 'overallStartTime', !e.validity.to && 'overallEndTime'].filter(Boolean).join(' and ')}.`, e, {
             explanation: 'Validity periods (start and end) are required for all roadworks and closures; unplanned events may use an open end.',
           })
         }
@@ -882,7 +882,7 @@ export function assessRtti(result: Pick<AnalysisResult, 'meta' | 'situations' | 
       crit('validity', {
         kind: 'ceiling',
         ceiling: missing.length ? 0 : usesSchedules ? 5 : 2,
-        evidence: `${recs.length - missing.length} of ${recs.length} records have start and end; ${recs.filter((e) => e.hasPeriods).length} here and ${events.filter((e) => e.hasPeriods).length} in the feed use schedules (validPeriod / recurring periods).`,
+        evidence: `${recs.length - missing.length} of ${recs.length} records have start and end; ${recs.filter((e) => e.validity.declaresPeriods).length} here and ${events.filter((e) => e.validity.declaresPeriods).length} in the feed use schedules (validPeriod / recurring periods).`,
         ...capIds(missing.map((e) => e.id)),
         ruleIds: ['RTTI-VAL-01', 'SEM-002', 'SEM-004'],
         notes: usesSchedules ? undefined : ['The feed never uses schedules. Continuous works need none, so this is a capability check.'],
@@ -891,8 +891,10 @@ export function assessRtti(result: Pick<AnalysisResult, 'meta' | 'situations' | 
 
     // Vehicle classification
     {
-      const n = recs.filter((e) => e.vehicleCharacteristics.length > 0).length
-      const feedUses = events.some((e) => e.vehicleCharacteristics.length > 0)
+      // Vehicle selectors and vehicle characteristics count; weight limits of the German profiles do not.
+      const classified = (e: RoadEvent) => !!e.vehicleScope?.sources.some((s) => s === 'forVehiclesWithCharacteristicsOf' || s === 'vehicleCharacteristics')
+      const n = recs.filter(classified).length
+      const feedUses = events.some(classified)
       crit('vehicleClassification', {
         kind: 'ceiling',
         ceiling: feedUses ? 5 : 2,
@@ -909,7 +911,7 @@ export function assessRtti(result: Pick<AnalysisResult, 'meta' | 'situations' | 
       for (const c of sits) {
         const list = eventsBySituation.get(c.situationId) ?? []
         const hasWorks = list.some((e) => e.recordType !== undefined && WORKS_RECORD_TYPES.has(e.recordType))
-        for (const e of list.filter((x) => x.type === 'fullClosure'))
+        for (const e of list.filter(isRttiClosure))
           if (!e.causeType && !e.causeRecordIds.length && !hasWorks) {
             missing.push(e)
             note(e.id, 'causeType', 2, 'Closure without causeType, cause link or works record in its situation.', ['RTTI-CAUSE-01'])
@@ -928,7 +930,7 @@ export function assessRtti(result: Pick<AnalysisResult, 'meta' | 'situations' | 
 
     // Pre-announcement
     {
-      const leads = recs.map((e) => (ms(e.validFrom) - ms(e.createdAt ?? e.firstSupplierVersionTime)) / H)
+      const leads = recs.map((e) => (ms(e.validity.from) -ms(e.createdAt ?? e.firstSupplierVersionTime)) / H)
       const bucket = (h: number) => (Number.isNaN(h) ? 'unknown' : h >= 168 ? '≥ 1 week ahead' : h >= 24 ? '≥ 1 day ahead' : h >= 0 ? '< 1 day ahead' : 'created after start')
       crit('preAnnouncement', {
         kind: 'info',

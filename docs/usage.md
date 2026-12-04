@@ -34,16 +34,40 @@ Click it to select the record and open the right inspector tab. [Checks](checks.
 Every `situationRecord` appears in the list. Only visible rows are rendered, so feeds with 60,000+
 records stay fast. Filters:
 
-- **Record type** chips with counts, coloured as on the map.
+- **Record type** chips with counts, coloured as on the map: full closure, restriction, partial
+  closure, lane restrictions, roadworks and unknown (see [Record type](passability.md#record-type)).
 - **Passability**: passable, restricted, closed, conditional, conflicting, unknown (see
   [Passability and contradictions](passability.md)).
 - **Location**: on the map, not drawable, OpenLR present.
-- **active now**: records whose validity includes the current time.
+- **Restriction**: restriction or not, restriction, no restriction, weight or width limit.
+  *Restriction* keeps every [restriction](passability.md#restrictions) and any other record that is
+  limited to some vehicles: its `forVehiclesWithCharacteristicsOf` names vehicles, or it has a weight
+  limit for the whole carriageway (a partial closure, for example, keeps its type); *no restriction*
+  keeps all other records.
+  *Weight or width limit* keeps every record with a weight or width limit for a lane or for the
+  whole carriageway (`maxVehicleWeight` or `minLaneWidth` in a `laneRestriction`), whether the
+  record is a restriction, a lane restriction or has another type. The residual height does not
+  count.
+- **Validity**: any validity, continuous, scheduled (see
+  [Continuous or scheduled](passability.md#continuous-or-scheduled)).
+- **active now**: records in force at the current time. The filter honours the validity periods,
+  recurring times of day, recurring days, weeks and months, exception periods and the status
+  `suspended`. A record whose schedule cannot be evaluated stays visible: for example a recurring
+  time of day or day of the week when neither the time itself, nor its period's start or end, nor
+  the overall window has a UTC offset, or a recurrence the viewer does not evaluate.
 - **Lane configuration** (only for feeds with lane status codes): reversible lane, hard shoulder open or
   closed, narrowed or closed lane, parking lane and restrictions, cycleway and pedestrian path open or
   closed. The same icons mark records in the Situation section of the Record tab.
 - **Search** over id, situation id, road number and name, description, record type and management
   types.
+
+In the **Restriction** and **Validity** selects, each option except the first one shows how many
+records it keeps. Rows carry small tags: **restriction** for a record the *restriction* option keeps,
+**limit** for a record the *weight or width limit* option keeps, **schedule** for a scheduled
+record. Hover a tag for details.
+
+The filters stay as you set them when you open another file, and the controls show them. Only the
+lane configuration chips are cleared, because the lane configurations differ from feed to feed.
 
 Keyboard: ↑ / ↓ move through the list, Esc clears the selection.
 
@@ -87,12 +111,62 @@ in the URL.
 
 | Tab | Shows |
 |---|---|
-| **Record** | Type, validity, management types, cause links, situation with its other records, location methods, the drawn geometry with its source and confidence (*direct* or *approximate*), and OpenLR references: their points and road classes (FRC, LFRCNP) as published, with the OSM road class hierarchy for comparison. |
+| **Record** | Type, validity and restrictions ([below](#validity-and-restrictions)), management types, cause links, situation with its other records, location methods, the drawn geometry with its source and confidence (*direct* or *approximate*), and OpenLR references: their points and road classes (FRC, LFRCNP) as published, with the OSM road class hierarchy for comparison. |
 | **QA** | Which [RTTI criteria](rtti.md) this record holds down and why, then every finding about the record. |
 | **XML** | The original XML of the record or of its whole situation, cut from the file. |
 | **Lanes** | DATEX II lane status next to the OSM lane layout of the matched way ([details](matching-lanes.md#lanes)). |
 | **Matching** | OSM road candidates with their score components ([details](matching-lanes.md#matching)). |
 | **OSM** | Tags of the selected or matched OSM way, each linked to the OSM wiki. |
+
+### Overall record of a situation
+
+The German roadworks profiles may give a situation an `overallSituation` (`situationExtension/situationExtended`),
+a record of its own that sums the situation up. It is not in the record list and not drawn with the records.
+Open it from the **Situation** section of the Record tab (*Overall record*), or from a cause link that points
+to it. The Record tab then shows it like a record, marked *overall record*, and the map highlights its
+location with an orange band and fits to it. It has no passability and no checks, so the QA, Lanes and
+Matching tabs say they are not available for it. Selecting a record, pressing Esc or opening another file removes the highlight.
+
+### Validity and restrictions
+
+The badge at the top of the **Record** tab shows the record type, for example **Restriction** or
+**Lane restrictions** ([Record type](passability.md#record-type)). A record that is not a restriction but
+is limited to some vehicles (`forVehiclesWithCharacteristicsOf` names vehicles, or it has a weight
+limit for the whole carriageway), for example roadworks with a vehicle selector, a partial closure,
+or a closure implied only by its lane status, gets a second badge, **restriction**. The tab then
+shows two blocks.
+
+**Restrictions** (when the record names vehicles or limits). For a
+[restriction](passability.md#restrictions), the block shows "restricted for vehicles with
+characteristics of" above the list of what the record says: vehicle types, load type, criteria such
+as gross weight with its operator and, in DATEX II v3, its weight type (for example
+`> 12 (maximumPermitted)`), and the weight limit for the whole carriageway. A restriction that
+reports a closure and has only that weight limit gets the hint
+**forVehiclesWithCharacteristicsOf names no vehicles** above that lead-in: they are read from the
+weight limit, which does not name them. A closure
+(`roadClosed`, `carriagewayClosures`) that is no restriction gets the badge **All traffic**. The block also shows the residual height and the
+vehicles involved. A vehicle selector with content the viewer does not read, for example DATEX II v3
+`emissions`, adds the row "Vehicle criteria: not interpreted"; the record is still a restriction.
+
+Under the sub-heading **Weight and width limits**, a small table lists the limits by lane (lane or
+whole carriageway, maximum weight, minimum width). The table leaves out a weight-only entry for the whole carriageway
+when it is the only entry with a whole-carriageway weight, because the row "Max weight, whole
+carriageway" already shows it; with several such weights, it lists all of them, because that row
+shows only the smallest. Weights are shown as published, without a unit
+([why](limitations.md#vehicles-and-validity)). Comments of the type `heavyDutyTransportRestriction`
+or `additionalRestriction` appear in the block too.
+
+**Validity**: the status in words, a badge **Continuous** or **Scheduled**, the overall window with
+its duration, the explicit periods (merged where they touch or overlap), recurring periods, and
+exceptions as "Except: …". A badge says whether the record is **In force now**, **Not in force
+now**, or **Schedule not evaluated** when a time cannot be read, when a recurring time or day has
+no UTC offset (neither its own, nor its period's, nor the overall window's), or when the answer
+depends on a recurrence the viewer does not evaluate.
+
+The overall window and the explicit periods are shown in UTC; hover one to see it as published.
+Recurring times of day are shown as published, with their UTC offset when the feed writes one, for
+example `Mon–Fri 22:00+02:00–06:00+02:00`. Recurrence elements the viewer reads but does not
+evaluate are shown with "(not evaluated)", for example "special days (not evaluated)".
 
 ## XSD validation
 

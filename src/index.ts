@@ -5,6 +5,7 @@ export { analyseDatex, runChecks, FINDINGS_PER_RULE, type AnalyseOptions, type A
 export { openText, isGzip, sniffEncoding, sourceFromBytes, extractText, type ByteSource, type OpenedText } from './ingest/read'
 export { parseDatexStream, classifyNamespace, type ParseOptions, type ParseOutput, type ParseHeader } from './datex/parse'
 export { normaliseSituation, FULL_CLOSURE_TYPES, PARTIAL_CLOSURE_TYPES } from './records/normalise'
+export { isActiveAt, mergedIntervals, validityOverlap, type Activity } from './records/validity'
 export { applyGeometry, decideAxisOrder, distanceM, distanceToLineM, bearingDeg, angleDiff } from './location/geometry'
 export {
   laneStatesFromCode,

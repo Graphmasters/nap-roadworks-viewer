@@ -70,7 +70,7 @@ describe.skipIf(!available)('real sample feeds (DATEX_SAMPLES_DIR)', () => {
       expect(r.rtti!.openlr).toMatchObject({ recordsWithOpenlr: 160, structured: 160, binary: 0, lines: 21, points: 139, lrps: 321, validLrps: 321 })
       expect(count(r, 'OLR-006')).toBe(0)
       // The 88 singleAlternateLineTraffic records have no roadworks cause and are not rated.
-      expect(r.rtti!.outOfScope).toEqual([{ reason: expect.stringContaining('lane restriction without a roadworks cause'), recordIds: expect.any(Array) }])
+      expect(r.rtti!.outOfScope).toEqual([{ reason: expect.stringContaining('partial closure without a roadworks cause'), recordIds: expect.any(Array) }])
       expect(r.rtti!.outOfScope[0]!.recordIds).toHaveLength(88)
       const dir = r.rtti!.useCases.find((u) => u.useCase === 'unplannedRoadworks')!.criteria.find((c) => c.id === 'direction')!
       expect(Object.fromEntries(dir.distribution!.map((d) => [d.label, d.count]))).toEqual({ 'no polyline': 64, unambiguous: 3, ambiguous: 2, contradiction: 1 })

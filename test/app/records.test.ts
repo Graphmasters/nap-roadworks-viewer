@@ -1,12 +1,21 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { V2_MDM } from '../fixtures'
+import { CARRIAGEWAY_WEIGHT_IMPACT, LINE_A, LINE_C, LINE_E, V2_LORRY_OVER_12, V2_MDM, v2ClosureRec, v2Doc, v2Hours, v2Period, v2Rec, v2Situation } from '../fixtures'
 import { analyse, wait } from './support'
 
 // The list only needs the colours of the map module, not the map.
 vi.mock('../../app/map', () => ({ TYPE_COLORS: { fullClosure: '#c8102e', partialClosure: '#e8740c', roadworks: '#7b4fc9', unknown: '#6b7280' } }))
 
 import { RecordList } from '../../app/records'
+
+// V2_MDM has neither a restriction nor a schedule. Four records that tell the selects apart: a plain one,
+// two closures for some vehicles (one of them with a weight limit) and works that run at night only.
+const MIXED = v2Doc(
+  v2Situation('M-1', v2Rec('M-1-R', LINE_A)),
+  v2Situation('M-2', v2ClosureRec('M-2-R', LINE_C, { vehicles: V2_LORRY_OVER_12 })),
+  v2Situation('M-3', v2ClosureRec('M-3-R', LINE_E, { impact: CARRIAGEWAY_WEIGHT_IMPACT })),
+  v2Situation('M-4', v2Rec('M-4-R', LINE_A, { periods: v2Period(undefined, undefined, v2Hours('22:00:00+02:00', '06:00:00+02:00')) })),
+)
 
 // The controls are built again for every file. They have to show the filter that still applies to
 // the next file; otherwise a select reads "any" while the records are filtered.
@@ -34,7 +43,8 @@ describe('record list filters across files', () => {
     search().value = text
     fire(search(), 'input')
   }
-  const loadFeed = async (name: string) => list.setResult(await analyse(V2_MDM, name))
+  const loadFeed = async (name: string, xml = V2_MDM) => list.setResult(await analyse(xml, name))
+  const optionTexts = (label: string) => [...select(label).options].map((o) => o.textContent)
 
   it('lists every record of the feed before anything is filtered', async () => {
     await loadFeed('a.xml')
@@ -111,6 +121,62 @@ describe('record list filters across files', () => {
     await loadFeed('b.xml')
     expect(chip().checked).toBe(false)
     expect(summary()).toBe(filtered)
+  })
+
+  it('lists the mixed feed with its restrictions and schedules', async () => {
+    await loadFeed('a.xml', MIXED)
+    expect(summary()).toMatch(/^4 of 4 records/)
+    expect(select('Restriction').value).toBe('any')
+    expect(select('Validity').value).toBe('any')
+    expect(optionTexts('Restriction')).toContain('restriction (2)')
+    expect(optionTexts('Restriction')).toContain('weight or width limit (1)')
+    expect(optionTexts('Validity')).toContain('scheduled (1)')
+  })
+
+  it('keeps the Restriction select on the filter that applies to the next file', async () => {
+    await loadFeed('a.xml', MIXED)
+    choose('Restriction', 'yes')
+    expect(summary()).toMatch(/^2 of 4 records/)
+
+    await loadFeed('b.xml', MIXED)
+    expect(select('Restriction').value).toBe('yes')
+    expect(summary()).toMatch(/^2 of 4 records/)
+  })
+
+  it('keeps the Restriction select on the weight and width limits for the next file', async () => {
+    await loadFeed('a.xml', MIXED)
+    choose('Restriction', 'limit')
+    expect(summary()).toMatch(/^1 of 4 records/)
+
+    await loadFeed('b.xml', MIXED)
+    expect(select('Restriction').value).toBe('limit')
+    expect(summary()).toMatch(/^1 of 4 records/)
+  })
+
+  it('keeps the Validity select on the filter that applies to the next file', async () => {
+    await loadFeed('a.xml', MIXED)
+    choose('Validity', 'scheduled')
+    expect(summary()).toMatch(/^1 of 4 records/)
+
+    await loadFeed('b.xml', MIXED)
+    expect(select('Validity').value).toBe('scheduled')
+    expect(summary()).toMatch(/^1 of 4 records/)
+  })
+
+  it('counts the options of the Restriction and Validity selects for the next file', async () => {
+    await loadFeed('a.xml', MIXED)
+    choose('Restriction', 'yes')
+    choose('Validity', 'scheduled')
+
+    // V2_MDM has no restriction and no schedule: both filters stay, and nothing passes them.
+    await loadFeed('b.xml')
+    expect(select('Restriction').value).toBe('yes')
+    expect(select('Validity').value).toBe('scheduled')
+    expect(summary()).toMatch(/^0 of 5 records/)
+    expect(optionTexts('Restriction')).toContain('restriction (0)')
+    expect(optionTexts('Restriction')).toContain('no restriction (5)')
+    expect(optionTexts('Validity')).toContain('continuous (5)')
+    expect(optionTexts('Validity')).toContain('scheduled (0)')
   })
 
   it('clears the lane configuration chips, which belong to one feed', async () => {

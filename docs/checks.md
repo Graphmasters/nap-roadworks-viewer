@@ -31,7 +31,8 @@ Profile detection with heuristic rules for:
 - the German roadworks profile (MDM roadworks profile 04-00-00, *Baustellenprofil*), for example
   records without `laneStatusCoded` (`MDM-H01`) or traffic-management records without a
   `managedCause` link (`MDM-H02`);
-- Dutch situation feeds (DATEX II v3);
+- Dutch situation feeds (DATEX II v3), for example records with an ALERT-C location but no
+  `gmlLineString` (`NDW-H01`, information);
 - the German traffic-message profile (MDM Verkehrsmeldungen 01-00-00). It is never detected
   automatically, so pick it in the report. A linear location whose coordinates are plain text in a
   `linearExtension` is flagged (`VM-H01`), because that profile's georeferencing table marks no
@@ -62,8 +63,9 @@ lane status and location methods. Checks on this level include:
 | `LOC-004` | `gmlLineString` positions read as "lon lat": one finding for the whole file, because the axis order is decided once per file (also raised when you set "lon lat" by hand) |
 | `LOC-005` | `gmlLineString` labelled EPSG:25832 or EPSG:25833 whose coordinates are degrees, not metres. The label contradicts the values, so the line is neither drawn nor checked for RTTI indicators |
 | `LANE-001` … `LANE-003` | Unknown lane-status symbols, basic and extended lane status disagree, more lanes restricted than exist |
-| `REF-001` … `REF-003` | `managedCause` link not in the file, cyclic cause links, cause in another situation |
-| `DQ-RW-001`, `DQ-RW-002` | Closures that contradict their lane evidence ([details](passability.md#contradictions)) |
+| `REF-001` … `REF-004` | `managedCause` link not in the file, cyclic cause links, cause in another situation, cause that is the `overallSituation` of a situation (information: the link resolves, and the viewer shows that record but does not analyse it) |
+| `DQ-RW-001`, `DQ-RW-002` | Closures that contradict their lane evidence: a closure whose cause only bans stopping or parking, or a closure whose lane status keeps all lanes open, or lanes open in both directions, without a `forVehiclesWithCharacteristicsOf` that names the vehicles. A restriction with `forVehiclesWithCharacteristicsOf` is not checked; a restriction that reports a closure and has only a weight limit for the whole carriageway is checked like any closure; a weight limit without a closure claims nothing to check ([details](passability.md#contradictions)) |
+| `DQ-RW-003` | Closed lanes that the same record contradicts: the lane status closes all lanes, but a residual road width or a maximum vehicle weight above zero says that vehicles can pass. Marks the lane status record and the closures it confirms as conflicting ([details](passability.md#dq-rw-003-closed-lanes-with-a-stated-passage)) |
 
 ## OpenLR
 

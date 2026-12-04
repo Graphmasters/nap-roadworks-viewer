@@ -37,7 +37,7 @@ who publish the data and for those who route on it.
 | **1. Check** | Is the XML well-formed, which DATEX II version and profile does it use, does it pass schema validation? | [Checks](checks.md) |
 | **2. Locate** | Where is each record on the map, and which OpenStreetMap road does it belong to? | [Matching and lanes](matching-lanes.md) |
 | **3. Interpret** | What do the lane codes say, compared with the usual lane layout of that road? | [Matching and lanes](matching-lanes.md#lanes) |
-| **4. Routing hint** | Is the record passable, restricted, closed or contradictory: block, do not block, or review? | [Passability and contradictions](passability.md) |
+| **4. Routing hint** | Is the record passable, restricted, closed or contradictory: block, block only for the vehicles it names, do not block, or review? | [Passability and contradictions](passability.md) |
 
 On top of that, the viewer shows per criterion the highest star level of the
 [TISA RTTI 5-Star Rating Specification](https://tisa.org/rtti-5-star-rating-specification/) that the
