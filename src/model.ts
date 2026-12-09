@@ -286,6 +286,8 @@ export interface RoadEvent {
   geometrySource?: GeometrySource
   /** Set when a gmlLineString is labelled EPSG:25832 or EPSG:25833 but its coordinates are degrees: not drawn, not checked. */
   crsLabelMismatch?: 'EPSG:25832' | 'EPSG:25833'
+  /** Distinct srsName values of the record's gmlLineStrings, as written. For the profile checks. */
+  gmlSrsNames?: string[]
   /** Location referencing methods present in the record (gmlLineString, alertC, openlr, …). */
   locationMethods: string[]
   roadNumber?: string

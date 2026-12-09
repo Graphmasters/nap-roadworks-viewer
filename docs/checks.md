@@ -30,7 +30,11 @@ Profile detection with heuristic rules for:
 
 - the German roadworks profile (MDM roadworks profile 04-00-00, *Baustellenprofil*), for example
   records without `laneStatusCoded` (`MDM-H01`) or traffic-management records without a
-  `managedCause` link (`MDM-H02`);
+  `managedCause` link (`MDM-H02`). Two checks follow the profile's georeferencing rules: a point whose
+  latitude or longitude is not in decimal degrees, e.g. projected metres (`MDM-H03`, warning), and a
+  `gmlLineString` whose srsName is not ETRS89 or WGS 84, e.g. `EPSG:25832` (`MDM-H04`, warning). The
+  profile requires geodetic coordinates (sections 3.1.2, 3.1.4, 3.2.2, 3.3.3 and annex A.6). The schema
+  accepts both cases, so XSD validation does not report them;
 - Dutch situation feeds (DATEX II v3), for example records with an ALERT-C location but no
   `gmlLineString` (`NDW-H01`, information);
 - the German traffic-message profile (MDM Verkehrsmeldungen 01-00-00). It is never detected

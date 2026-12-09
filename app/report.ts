@@ -55,6 +55,8 @@ export const RULE_TITLE: Record<string, string> = {
   'DQ-RW-003': 'Closed lanes, but a passage is stated',
   'MDM-H01': 'Works record without lane status',
   'MDM-H02': 'Management record without cause link',
+  'MDM-H03': 'Point coordinates not in decimal degrees',
+  'MDM-H04': 'gmlLineString CRS not ETRS89 or WGS 84',
   'NDW-H01': 'AlertC location without gmlLineString',
   'VM-H01': 'Linear location as coordinate text in linearExtension',
   'OLR-001': 'OpenLR coordinate missing or not a number',
