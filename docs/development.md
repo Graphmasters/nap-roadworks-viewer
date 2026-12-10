@@ -163,6 +163,12 @@ closure. See [Record type](passability.md#record-type) for the order in which th
   lane is restricted, or when the record or a linked record of its situation reports
   `singleAlternateLineTraffic` or `contraflow`: the direction keeps a lane. The `terminology` ceiling
   of the RTTI indicators can rise for v3 feeds that publish alternating traffic or contraflow.
+- `RTTI-SPEC-01` no longer reports a `lane` with `laneUsage` `hardShoulder` and no `laneNumber`. The
+  hard shoulder is outside the lane numbering (`laneNumber` 1 is the lane next to it), and the RTTI
+  reference profile does not count it as a driving lane; the rule that `laneUsage` and `laneNumber` go
+  together applies to numbered lanes with a non-generic usage. `LaneDetail.laneUsageWithoutNumber`
+  ignores `hardShoulder`. The `useOfSpecification` ceiling can rise for feeds that publish closed hard
+  shoulders this way.
 - A DATEX II v3 `gmlMultiPolygon` (`AreaLocation`) is drawn as a `Polygon` or `MultiPolygon` with
   `geometrySource` `'gmlPolygon'` (new) and `geometryConfidence` `'direct'`. Such records no longer
   get `LOC-001`, and `locationMethods` lists `gmlMultiPolygon`. Code that switches over

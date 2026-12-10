@@ -140,7 +140,11 @@ export interface LaneDetail {
   laneUsages: string[]
   /** True when a `lane` element carries both laneNumber and laneUsage. */
   laneNumberWithUsage: boolean
-  /** True when a `lane` element carries laneUsage without laneNumber (RRP-RTTI: use them jointly). */
+  /**
+   * True when a `lane` element carries a laneUsage without laneNumber (RRP-RTTI lane closures: use them
+   * jointly for lanes with a non-generic usage). `hardShoulder` does not count: the hard shoulder is not
+   * a numbered lane (laneNumber 1 is the lane next to it) and is not counted as a driving lane.
+   */
   laneUsageWithoutNumber: boolean
   residualRoadWidth?: number
 }

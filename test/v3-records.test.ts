@@ -100,6 +100,25 @@ describe('road closure terminology (RTTI-TERM-01) with alternating traffic and c
   })
 })
 
+describe('laneUsage without laneNumber (RTTI-SPEC-01)', () => {
+  const laneOf = (inner: string) =>
+    `<loc:supplementaryPositionalDescription><loc:carriageway><loc:carriageway>mainCarriageway</loc:carriageway><loc:lane>${inner}</loc:lane></loc:carriageway></loc:supplementaryPositionalDescription>`
+  const lanesRecord = (id: string, inner: string) => v3Record(id, laneOf(inner) + gml(LINE_E), { after: `<sit:roadMaintenanceType>roadworks</sit:roadMaintenanceType>` })
+  const spec = (r: AnalysisResult, id: string) => r.findings.filter((f) => f.ruleId === 'RTTI-SPEC-01' && f.recordIds?.[0] === id).map((f) => f.explanation ?? '').join(' ')
+
+  it('accepts the hard shoulder without a lane number', async () => {
+    const r = await run(v3Doc(v3Situation('U-1', lanesRecord('U-1-W', '<loc:laneUsage>hardShoulder</loc:laneUsage>'))))
+    expect(event(r, 'U-1-W').laneDetail).toMatchObject({ laneUsages: ['hardShoulder'], laneUsageWithoutNumber: false })
+    expect(spec(r, 'U-1-W')).not.toContain('laneUsage without laneNumber')
+  })
+
+  it('still reports another lane usage without a lane number', async () => {
+    const r = await run(v3Doc(v3Situation('U-2', lanesRecord('U-2-W', '<loc:laneUsage>busLane</loc:laneUsage>'))))
+    expect(event(r, 'U-2-W').laneDetail.laneUsageWithoutNumber).toBe(true)
+    expect(spec(r, 'U-2-W')).toContain('laneUsage without laneNumber')
+  })
+})
+
 describe('v3 gmlMultiPolygon areas', () => {
   const polygon = (exterior: string, interior?: string, srs = 'EPSG:4326') =>
     `<loc:gmlPolygon><loc:exterior srsName="${srs}"><loc:posList>${exterior}</loc:posList></loc:exterior>${

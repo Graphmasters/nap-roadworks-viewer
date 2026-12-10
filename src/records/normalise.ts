@@ -208,7 +208,8 @@ function laneDetailOf(rec: XmlElement): LaneDetail {
     if (n) laneNumbers.add(n)
     if (u) laneUsages.add(u)
     if (n && u) withUsage = true
-    else if (u) usageOnly = true
+    // The hard shoulder is outside the lane numbering (lane 1 is the lane next to it), so it has no number.
+    else if (u && u !== 'hardShoulder') usageOnly = true
     // v2 `affectedCarriagewayAndLanes/lane` is an enumeration value such as `lane1`.
     if (!lane.children.length && lane.text) laneNumbers.add(lane.text)
   }

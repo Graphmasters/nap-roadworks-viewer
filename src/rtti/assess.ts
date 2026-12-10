@@ -506,7 +506,7 @@ export function assessRtti(result: Pick<AnalysisResult, 'meta' | 'situations' | 
           issues.push(
             `the closure is only implied by ${e.typeBasis === 'laneStatus' ? 'lane status' : 'the lane counts of the impact (numberOfOperationalLanes 0)'}; RRP-RTTI uses RoadOrCarriagewayOrLaneManagement with roadClosed / carriagewayClosures`,
           )
-        if (e.laneDetail.laneUsageWithoutNumber) issues.push('laneUsage without laneNumber (RRP-RTTI: use them jointly)')
+        if (e.laneDetail.laneUsageWithoutNumber) issues.push('laneUsage without laneNumber (RRP-RTTI: use them jointly for a lane with a non-generic usage)')
         if (issues.length) {
           specIssues.add(e.id)
           note(e.id, 'useOfSpecification', 2, `Deviates from the DATEX II RTTI reference profile: ${issues.join('; ')}.`, ['RTTI-SPEC-01'])
