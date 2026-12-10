@@ -22,7 +22,9 @@ A record without one is drawn from the `LinearElementByPoints` of a linear locat
 its points, cut to `fromPoint`/`toPoint`, with distances measured along the points. A
 `LinearElementByPoints` in a `pointAlongLinearElement` is not drawn as a line, because the point along
 it is not computed; its points are drawn as points when the record has no line. ALERT-C, TPEG and coded linear-element references
-are listed, not decoded. See [Map](usage.md#map) for the full order.
+are listed, not decoded. A DATEX II v3 `gmlMultiPolygon` (`AreaLocation`) is drawn as an area; it is
+not matched to OSM roads and does not count as a polyline for RTTI. See [Map](usage.md#map) for the
+full order.
 
 Structured OpenLR lines and points are decoded, and their points are marked for the selected record.
 OpenLR areas are only recognised. OpenLR carries no road shape between its points: a decoder finds the
@@ -69,6 +71,11 @@ error. The direction mapping between DATEX II and OSM is not verified.
 The XSD of the German roadworks profile leaves the meaning of a lane status code to an agreement. The
 viewer follows the MDM profile as `lane-status-viewer` decodes it, and reads `w` as a reversible
 lane that both directions use in turn.
+
+DATEX II v3 has no lane status. For a v3 record the viewer reads only the lane counts of the impact
+([details](passability.md#lane-counts-datex-ii-v3)). Its lane numbers and `laneUsage` values are
+shown and checked against the reference profile, but they are not compared with OSM lanes and do not
+decide passability: a lane named in a works record is affected, not necessarily closed.
 
 ## Overall record of a situation
 

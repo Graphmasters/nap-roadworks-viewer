@@ -68,8 +68,9 @@ the viewer, the record is
 
 In DATEX II v3, the namespaces are split (`sit:` for situations, `loc:` for location referencing,
 `com:` for common types), and a record's location is a `sit:locationReference`. The three records of
-[locations-v3.xml](examples/locations-v3.xml) show the first three location methods the viewer
-[draws](usage.md#map), in its order of preference. Each record carries only one of them.
+[locations-v3.xml](examples/locations-v3.xml) show three of the location methods the viewer
+[draws](usage.md#map) (steps 1, 2 and 4), in its order of preference. Each record carries only one of
+them.
 
 A **`gmlLineString`**, drawn as given:
 

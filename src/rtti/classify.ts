@@ -31,8 +31,8 @@ const WORKS_CAUSES = /roadmaintenance|roadworks|construction|maintenance/i
  */
 export const isRttiClosure = (e: RoadEvent): boolean => e.type === 'fullClosure' || (e.type === 'restriction' && e.typeBasis === 'vehicleScope')
 
-/** A closure published with a closure management type, not only implied by lane status. */
-export const isRttiClosureViaType = (e: RoadEvent): boolean => isRttiClosure(e) && e.typeBasis !== 'laneStatus'
+/** A closure published with a closure management type, not only implied by lane status or the impact's lane counts. */
+export const isRttiClosureViaType = (e: RoadEvent): boolean => isRttiClosure(e) && e.typeBasis !== 'laneStatus' && e.typeBasis !== 'laneImpact'
 
 function isWorks(e: RoadEvent): boolean {
   return (e.recordType !== undefined && WORKS_RECORD_TYPES.has(e.recordType)) || e.workTypes.length > 0

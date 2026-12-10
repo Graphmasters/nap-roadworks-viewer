@@ -39,7 +39,7 @@ down and why, including the rule and message behind each internal contradiction.
 |---|---|---|
 | Data format used | DATEX II version; reference-profile conformance (heuristic, plus your XSD run) | v2 3★, v3 4★, v3 conformant 5★ |
 | Use of specification | Record types and value lists of the [DATEX II RTTI reference profile](https://docs.datex2.eu/recommended-profiles/rrp/rtti/); one encoding per category (`RTTI-SPEC-01/02`) | deviation 2★ |
-| Terminology & definition | Roadworks keep a lane open (a reversible lane, `w`, counts as open), closures close all lanes in a direction (`RTTI-TERM-01`, `DQ-RW-001/002`) | conflict 2★ |
+| Terminology & definition | Roadworks keep a lane open (a reversible lane, `w`, counts as open, and so does an operational lane in the impact, or alternating traffic or contraflow on the record or a linked one), closures close all lanes in a direction (`RTTI-TERM-01`, `DQ-RW-001/002`) | conflict 2★ |
 | Location referencing | Best method per record: OpenLR with valid WGS 84 points, ALERT-C, coordinates (`RTTI-LOC-01`) | 5★ / 4★ / 3★ (2★ for unplanned closures) / 0 |
 | Linear referencing | A polyline on every record: a `gmlLineString` with at least two distinct positions, or a structured OpenLR line with at least two points, all valid WGS 84 positions, no published distance to the next point above 15 km, and no invalid or swapped OpenLR coordinates on the record (`OLR-001/002/003`). A line drawn from a `LinearElementByPoints` does not count (`RTTI-LIN-01/02/03`) | missing 0 |
 | ↳ Direction | Only on records with a polyline: is the traffic direction along it unambiguous? (`RTTI-DIR-01/02/03`, see below) | not unambiguous 2★ |

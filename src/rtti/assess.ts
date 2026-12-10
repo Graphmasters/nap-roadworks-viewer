@@ -88,6 +88,22 @@ function capIds(ids: Iterable<string>): { recordIds: string[]; recordCount: numb
   return { recordIds: all.slice(0, MAX_IDS), recordCount: all.length }
 }
 
+/** Management types under which a direction keeps a lane although its own lanes are closed. */
+const LANE_KEEPING_TYPES = new Set(['singleAlternateLineTraffic', 'contraflow'])
+
+/**
+ * True when alternating one-lane traffic or contraflow keeps a lane open for the record's direction:
+ * the record reports it, or a record of the situation that is linked to it does (one names the other
+ * as its cause, or both name the same cause). The direction is then not closed (TISA §3.6).
+ */
+function keepsLaneOpen(e: RoadEvent, recs: RoadEvent[]): boolean {
+  const keeps = (r: RoadEvent) => r.managementTypes.some((t) => LANE_KEEPING_TYPES.has(t))
+  if (keeps(e)) return true
+  return recs.some(
+    (o) => o !== e && o.situationId === e.situationId && keeps(o) && (o.causeRecordIds.includes(e.id) || e.causeRecordIds.includes(o.id) || o.causeRecordIds.some((c) => e.causeRecordIds.includes(c))),
+  )
+}
+
 /**
  * Longest line of the record with at least two distinct vertices (duplicates removed). A line
  * whose positions all coincide has no length and no direction and is returned as `zeroLength`.
@@ -443,11 +459,17 @@ export function assessRtti(result: Pick<AnalysisResult, 'meta' | 'situations' | 
       if (!isClosure)
         for (const e of recs) {
           const li = e.laneImpact
+          // An operational lane count above zero says a lane stays open, also when every original lane is
+          // restricted: alternating one-lane traffic or contraflow keeps the direction open.
           const allLanes =
-            (li.numberOfLanesRestricted !== undefined && li.originalNumberOfLanes !== undefined && li.originalNumberOfLanes > 0 && li.numberOfLanesRestricted >= li.originalNumberOfLanes) ||
+            (li.numberOfOperationalLanes === undefined &&
+              li.numberOfLanesRestricted !== undefined &&
+              li.originalNumberOfLanes !== undefined &&
+              li.originalNumberOfLanes > 0 &&
+              li.numberOfLanesRestricted >= li.originalNumberOfLanes) ||
             li.numberOfOperationalLanes === 0 ||
             e.laneCodes.some((c) => oneSideFullyClosed(summariseLaneCode(c.value)))
-          if (allLanes) {
+          if (allLanes && !keepsLaneOpen(e, recs)) {
             conflicts.add(e.id)
             note(e.id, 'terminology', 2, 'Every lane in a direction is restricted, but the situation is not published as a road closure.', ['RTTI-TERM-01'])
             add('RTTI-TERM-01', 'warning', 'Every lane in a direction is restricted, but the situation is not published as a road closure.', e, {
@@ -480,8 +502,10 @@ export function assessRtti(result: Pick<AnalysisResult, 'meta' | 'situations' | 
         for (const w of e.workTypes) if (!RRP.workTypes.has(w)) issues.push(`work type "${w}" is not in the RRP-RTTI list`)
         for (const m of e.managementTypes) if (!RRP.managementTypes.has(m)) issues.push(`management type "${m}" is not in the RRP-RTTI list`)
         const situationHasClosureType = (eventsBySituation.get(e.situationId) ?? []).some(isRttiClosureViaType)
-        if (e.type === 'fullClosure' && e.typeBasis === 'laneStatus' && !situationHasClosureType)
-          issues.push('the closure is only implied by lane status; RRP-RTTI uses RoadOrCarriagewayOrLaneManagement with roadClosed / carriagewayClosures')
+        if (e.type === 'fullClosure' && (e.typeBasis === 'laneStatus' || e.typeBasis === 'laneImpact') && !situationHasClosureType)
+          issues.push(
+            `the closure is only implied by ${e.typeBasis === 'laneStatus' ? 'lane status' : 'the lane counts of the impact (numberOfOperationalLanes 0)'}; RRP-RTTI uses RoadOrCarriagewayOrLaneManagement with roadClosed / carriagewayClosures`,
+          )
         if (e.laneDetail.laneUsageWithoutNumber) issues.push('laneUsage without laneNumber (RRP-RTTI: use them jointly)')
         if (issues.length) {
           specIssues.add(e.id)
