@@ -29,7 +29,8 @@ export function distanceM(lat1: number, lon1: number, lat2: number, lon2: number
 }
 
 export function voteAxisOrder(g: PendingGeometry, votes: AxisVotes): void {
-  for (const line of [...g.lines, ...(g.textLines ?? [])]) {
+  const exteriors = (g.polygons ?? []).map((p) => p[0]!).filter((r) => !r.projected).map((r) => r.flat)
+  for (const line of [...g.lines, ...(g.textLines ?? []), ...exteriors]) {
     const a = line[0]!
     const b = line[1]!
     if (Math.abs(a) > 90 && Math.abs(b) <= 90) {
@@ -122,8 +123,8 @@ const fmtM = (m: number) => `${Math.round(m)} m`
 
 /**
  * Sets geometry, confidence and note on the event. Preference: gmlLineString, LinearElementByPoints
- * (cut to fromPoint/toPoint), a straight line through structured OpenLR LRPs, a zero-length
- * gmlLineString as a point, then loose point coordinates.
+ * (cut to fromPoint/toPoint), gmlPolygons, a straight line through structured OpenLR LRPs, a
+ * zero-length gmlLineString as a point, then loose point coordinates.
  */
 export function applyGeometry(event: RoadEvent, g: PendingGeometry, order: AxisOrder): void {
   event.warnings.push(...g.warnings)
@@ -175,6 +176,27 @@ export function applyGeometry(event: RoadEvent, g: PendingGeometry, order: AxisO
     set(line(ls), 'linearElementByPoints', 'direct', `Line through the points of the LinearElementByPoints (pointCoordinates in order).${cutNote}`)
     return
   }
+  const polygons: Array<Array<Array<[number, number]>>> = []
+  for (const p of g.polygons ?? []) {
+    const rings = p.map((r) => toLonLat(r.flat, r.projected ? 'latlon' : order))
+    if (!rings[0]) {
+      event.warnings.push('gmlPolygon has coordinates outside the WGS 84 range')
+      continue
+    }
+    if (rings.some((r) => !r)) event.warnings.push('An interior ring of a gmlPolygon has coordinates outside the WGS 84 range and is not drawn.')
+    polygons.push(rings.filter((r): r is Array<[number, number]> => !!r))
+  }
+  if (polygons.length) {
+    const projected = g.polygons!.some((p) => p.some((r) => r.projected))
+    const read = projected ? 'reprojected from ETRS89 / UTM to WGS 84' : `read as ${order === 'latlon' ? 'lat lon' : 'lon lat'}`
+    set(
+      polygons.length === 1 ? { type: 'Polygon', coordinates: polygons[0]! } : { type: 'MultiPolygon', coordinates: polygons },
+      'gmlPolygon',
+      'direct',
+      `Area taken directly from DATEX II (gmlMultiPolygon with ${polygons.length} gmlPolygon${polygons.length === 1 ? '' : 's'}, ${read}).`,
+    )
+    return
+  }
   const chord = openlrChord(event.openlr)
   if (chord) {
     set({ type: 'LineString', coordinates: chord.coords }, 'openlr', 'approximate', chord.note)
@@ -214,7 +236,7 @@ export function notDegreePoints(points: Array<[lat: number, lon: number]>): Arra
 }
 
 /** Location methods whose absence of a drawing is explained per reference, not as "not decoded". */
-const EXPLAINED_METHODS = new Set(['gmlLineString', 'pointCoordinates', 'locationForDisplay', 'coordinatesForDisplay', 'OpenLR (structured)', LINEAR_EXTENSION_TEXT])
+const EXPLAINED_METHODS = new Set(['gmlLineString', 'gmlMultiPolygon', 'pointCoordinates', 'locationForDisplay', 'coordinatesForDisplay', 'OpenLR (structured)', LINEAR_EXTENSION_TEXT])
 
 const VIEWER_LIMITATION = 'This is a limitation of the viewer, not an error in the feed.'
 

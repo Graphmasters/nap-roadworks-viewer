@@ -16,7 +16,7 @@ import type {
   VehicleScope,
 } from '../model'
 import { linesOf, matchEvent } from '../matching/score'
-import { FULL_CLOSURE_TYPES } from '../records/normalise'
+import { FULL_CLOSURE_TYPES, laneImpactEvidence } from '../records/normalise'
 import { validityOverlap } from '../records/validity'
 import { ALL_LANES } from '../records/vehicles'
 
@@ -466,6 +466,11 @@ function classifyRecord(
     }
     return finish(r, scheduled(r) ? 'conditional' : 'closed', false, ev, 'manual_review', reasons)
   }
+  if (ev === 'absent' && r.typeBasis === 'laneImpact' && r.type === 'fullClosure') {
+    // No lane status (DATEX II v3 has none): the impact says no lane of the record's direction is operational.
+    reasons.push(`No lane is operational according to the impact (${describeImpact(r)}): inferred, no explicit closure.`)
+    return finish(r, scheduled(r) ? 'conditional' : 'closed', false, ev, 'manual_review', reasons)
+  }
   if (r.type === 'restriction') {
     // A weight limit for the whole carriageway without a closure or a closed lane: every lane is open
     // to the vehicles up to the limit, and to no others.
@@ -482,7 +487,9 @@ function classifyRecord(
         ? 'Some lanes closed.'
         : r.type === 'laneRestriction'
           ? `Lane restrictions: ${laneRestrictionLines(r).join('; ')}.`
-          : `Management type ${r.managementTypes.join(', ')}.`,
+          : r.typeBasis === 'laneImpact'
+            ? `Fewer lanes are operational than the road has, according to the impact (${describeImpact(r)}).`
+            : `Management type ${r.managementTypes.join(', ')}.`,
     )
     // A weight limit for the whole carriageway holds for the lanes that stay open as well: heavier
     // vehicles are kept off the road, as for a record without closed lanes.
@@ -499,6 +506,10 @@ function classifyRecord(
   }
   if (ev === 'open') {
     reasons.push('All driving lanes open according to the lane status.')
+    return finish(r, 'passable', false, ev, 'do_not_block', reasons)
+  }
+  if (ev === 'absent' && laneImpactEvidence(r.laneImpact) === 'open') {
+    reasons.push(`All lanes operational and none restricted according to the impact (${describeImpact(r)}).`)
     return finish(r, 'passable', false, ev, 'do_not_block', reasons)
   }
   reasons.push(ev === 'unknown' ? 'Lane status contains unknown codes.' : 'No closure claim and no lane status.')
@@ -544,6 +555,15 @@ function laneRestrictionLines(r: RoadEvent): string[] {
       .filter(Boolean)
       .join(' '),
   )
+}
+
+/** The lane counts of a record's impact, e.g. `numberOfLanesRestricted 1, numberOfOperationalLanes 1, originalNumberOfLanes 2`. */
+function describeImpact(r: RoadEvent): string {
+  const li = r.laneImpact
+  return (['numberOfLanesRestricted', 'numberOfOperationalLanes', 'originalNumberOfLanes'] as const)
+    .filter((k) => li[k] !== undefined)
+    .map((k) => `${k} ${li[k]}`)
+    .join(', ')
 }
 
 function describeCounts(s: LaneCodeSummary | undefined): string {
