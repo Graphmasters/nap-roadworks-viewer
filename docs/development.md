@@ -148,6 +148,31 @@ closure. See [Record type](passability.md#record-type) for the order in which th
   `conflicting` with `manual_review`; in 1.x it was read as a one-direction closure. `LaneCodeSummary`
   gains `reversibleLanes`. The `terminology` ceiling of the RTTI indicators can rise for feeds that publish
   alternating traffic this way, and the new `DQ-RW-002` cases can lower it.
+- DATEX II v3 `managedCause` links resolve: the cause id is read from `managedCause/objectReference/@id`
+  as well as from the v2 `managedCause/@id`. v3 records gain their `causeRecordIds`, so `MDM-H02` no
+  longer fires on a v3 traffic management record that names its cause, and `REF-001` … `REF-003` now
+  check v3 links.
+- A record without lane status is typed by the lane counts of its impact (`typeBasis` `'laneImpact'`,
+  new): no operational lane makes a `fullClosure` (`closed` with `manual_review`, `conditional` when
+  scheduled), fewer operational lanes than `originalNumberOfLanes` a `partialClosure` (`restricted`).
+  Every lane operational and none restricted makes the record `passable` instead of `unknown`.
+  `numberOfLanesRestricted` alone changes nothing. A lane status always comes first, so this concerns
+  DATEX II v3 feeds and v2 records without one. `isRttiClosureViaType` treats `'laneImpact'` like `'laneStatus'`, and
+  `RTTI-SPEC-01` names a closure that only the counts imply.
+- `RTTI-TERM-01` no longer fires when the impact leaves an operational lane, although every original
+  lane is restricted, or when the record or a linked record of its situation reports
+  `singleAlternateLineTraffic` or `contraflow`: the direction keeps a lane. The `terminology` ceiling
+  of the RTTI indicators can rise for v3 feeds that publish alternating traffic or contraflow.
+- `RTTI-SPEC-01` no longer reports a `lane` with `laneUsage` `hardShoulder` and no `laneNumber`. The
+  hard shoulder is outside the lane numbering (`laneNumber` 1 is the lane next to it), and the RTTI
+  reference profile does not count it as a driving lane; the rule that `laneUsage` and `laneNumber` go
+  together applies to numbered lanes with a non-generic usage. `LaneDetail.laneUsageWithoutNumber`
+  ignores `hardShoulder`. The `useOfSpecification` ceiling can rise for feeds that publish closed hard
+  shoulders this way.
+- A DATEX II v3 `gmlMultiPolygon` (`AreaLocation`) is drawn as a `Polygon` or `MultiPolygon` with
+  `geometrySource` `'gmlPolygon'` (new) and `geometryConfidence` `'direct'`. Such records no longer
+  get `LOC-001`, and `locationMethods` lists `gmlMultiPolygon`. Code that switches over
+  `GeometrySource` or over the GeoJSON geometry type needs the new cases.
 - New finding `REF-004` (information): a `managedCause` that is the `overallSituation` of a situation
   (`situationExtension/situationExtended`). In 1.x it was `REF-001`, "not in the file". `Situation`
   gains `overall`, that record as a `RoadEvent` with `overall: true` and its location resolved. It is not

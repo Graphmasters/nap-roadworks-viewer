@@ -202,7 +202,7 @@ function renderRecord(el: HTMLElement, r: AnalysisResult, e: RoadEvent, cb: Insp
       ['Record id', [h('code', null, e.id), e.version ? ` v${e.version}` : '']],
       ['Situation', h('code', null, e.situationId)],
       ['Record type', [e.recordType, prov('DATEX II')]],
-      ['Type', [TYPE_LABEL[e.type], prov(`derived from ${{ managementType: 'management type', vehicleScope: 'management type and vehicle scope', weightLimit: 'weight limit for the whole carriageway', laneStatus: 'lane status', laneRestriction: 'lane restriction', recordType: 'record type', none: 'nothing' }[e.typeBasis]}`)]],
+      ['Type', [TYPE_LABEL[e.type], prov(`derived from ${{ managementType: 'management type', vehicleScope: 'management type and vehicle scope', weightLimit: 'weight limit for the whole carriageway', laneStatus: 'lane status', laneImpact: 'lane counts of the impact', laneRestriction: 'lane restriction', recordType: 'record type', none: 'nothing' }[e.typeBasis]}`)]],
       ['Management', e.managementTypes.length ? [e.managementTypes.join(', '), prov('DATEX II')] : undefined],
       ['Compliance', e.complianceOption],
       ['Cause', causeText(r, e, cb)],

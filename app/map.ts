@@ -178,6 +178,22 @@ export class RoadworksMap {
       },
       layout: { 'line-cap': 'round', 'line-join': 'round' },
     })
+    // Areas (v3 AreaLocation, gmlMultiPolygon): a light fill under the lines with an outline in the type colour.
+    this.map.addLayer({
+      id: `${EVENTS}-fill`,
+      type: 'fill',
+      source: EVENTS,
+      filter: ['==', ['geometry-type'], 'Polygon'],
+      paint: { 'fill-color': byType((t) => TYPE_COLORS[t]), 'fill-opacity': ['case', SEL, 0.35, 0.15] },
+    })
+    this.map.addLayer({
+      id: `${EVENTS}-outline`,
+      type: 'line',
+      source: EVENTS,
+      filter: ['==', ['geometry-type'], 'Polygon'],
+      paint: { 'line-color': byType((t) => TYPE_COLORS[t]), 'line-width': ['case', SEL, 3, 1.5] },
+      layout: { 'line-join': 'round' },
+    })
     this.map.addLayer({
       id: `${EVENTS}-casing`,
       type: 'line',
@@ -346,6 +362,7 @@ export class RoadworksMap {
       // Split multi-geometries so that the geometry-type filters apply.
       if (g.type === 'MultiLineString') for (const c of g.coordinates) features.push({ type: 'Feature', id: i, properties: props, geometry: { type: 'LineString', coordinates: c } })
       else if (g.type === 'MultiPoint') for (const c of g.coordinates) features.push({ type: 'Feature', id: i, properties: props, geometry: { type: 'Point', coordinates: c } })
+      else if (g.type === 'MultiPolygon') for (const c of g.coordinates) features.push({ type: 'Feature', id: i, properties: props, geometry: { type: 'Polygon', coordinates: c } })
       else features.push({ type: 'Feature', id: i, properties: props, geometry: g })
     })
     ;(this.map.getSource(EVENTS) as GeoJSONSource).setData({ type: 'FeatureCollection', features })
@@ -438,13 +455,14 @@ export class RoadworksMap {
   }
 
   private eventAt(point: maplibregl.PointLike): number | null {
-    const layers = [`${EVENTS}-line`, `${EVENTS}-point`].filter((l) => this.map.getLayer(l))
+    const layers = [`${EVENTS}-line`, `${EVENTS}-point`, `${EVENTS}-fill`].filter((l) => this.map.getLayer(l))
     if (!layers.length) return null
     const p = maplibregl.Point.convert(point)
     const hits = this.map.queryRenderedFeatures([[p.x - 5, p.y - 5], [p.x + 5, p.y + 5]], { layers })
     if (!hits.length) return null
-    // Cycle through overlapping records on repeated clicks.
-    const ids = [...new Set(hits.map((f) => Number(f.id)))]
+    // Cycle through overlapping records on repeated clicks. Lines and points first: an area can cover them.
+    const fill = `${EVENTS}-fill`
+    const ids = [...new Set([...hits.filter((f) => f.layer.id !== fill), ...hits.filter((f) => f.layer.id === fill)].map((f) => Number(f.id)))]
     const at = this.selected === null ? -1 : ids.indexOf(this.selected)
     return ids[(at + 1) % ids.length]!
   }
@@ -505,6 +523,9 @@ function coordsOf(e: RoadEvent): number[][] {
   if (g.type === 'Point') return [g.coordinates]
   if (g.type === 'LineString' || g.type === 'MultiPoint') return g.coordinates
   if (g.type === 'MultiLineString') return g.coordinates.flat()
+  // The exterior rings: interior rings lie inside them.
+  if (g.type === 'Polygon') return g.coordinates[0] ?? []
+  if (g.type === 'MultiPolygon') return g.coordinates.flatMap((p) => p[0] ?? [])
   return []
 }
 

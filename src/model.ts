@@ -10,10 +10,10 @@ export type GeometryConfidence = 'direct' | 'decoded' | 'approximate' | 'matched
 
 /**
  * Where a record's drawn geometry comes from, in order of preference: a gmlLineString, the points
- * of a LinearElementByPoints, a straight line through structured OpenLR location reference points,
- * loose point coordinates.
+ * of a LinearElementByPoints, the gmlPolygons of a gmlMultiPolygon (v3 AreaLocation), a straight
+ * line through structured OpenLR location reference points, loose point coordinates.
  */
-export type GeometrySource = 'gmlLineString' | 'linearElementByPoints' | 'openlr' | 'points'
+export type GeometrySource = 'gmlLineString' | 'linearElementByPoints' | 'gmlPolygon' | 'openlr' | 'points'
 
 /**
  * The kind of record, derived in this order: a closure (`fullClosure`), or a closure that the record
@@ -27,9 +27,11 @@ export type RestrictionType = 'fullClosure' | 'restriction' | 'partialClosure' |
  * What the restriction type was derived from. `vehicleScope`: a closure management type that the
  * vehicle scope limits to some vehicles. `weightLimit`: a weight limit for the whole carriageway on
  * a record that reports no closure and closes no lane. `laneRestriction`: a weight or width limit
- * for a single lane, or a width limit for the whole carriageway.
+ * for a single lane, or a width limit for the whole carriageway. `laneImpact`: the lane counts of the
+ * impact (numberOfOperationalLanes, numberOfLanesRestricted, originalNumberOfLanes) of a record
+ * without lane status, as in DATEX II v3.
  */
-export type TypeBasis = 'managementType' | 'laneStatus' | 'recordType' | 'vehicleScope' | 'weightLimit' | 'laneRestriction' | 'none'
+export type TypeBasis = 'managementType' | 'laneStatus' | 'laneImpact' | 'recordType' | 'vehicleScope' | 'weightLimit' | 'laneRestriction' | 'none'
 
 export type Severity = 'error' | 'warning' | 'info'
 
@@ -138,7 +140,11 @@ export interface LaneDetail {
   laneUsages: string[]
   /** True when a `lane` element carries both laneNumber and laneUsage. */
   laneNumberWithUsage: boolean
-  /** True when a `lane` element carries laneUsage without laneNumber (RRP-RTTI: use them jointly). */
+  /**
+   * True when a `lane` element carries a laneUsage without laneNumber (RRP-RTTI lane closures: use them
+   * jointly for lanes with a non-generic usage). `hardShoulder` does not count: the hard shoulder is not
+   * a numbered lane (laneNumber 1 is the lane next to it) and is not counted as a driving lane.
+   */
   laneUsageWithoutNumber: boolean
   residualRoadWidth?: number
 }

@@ -8,13 +8,13 @@ be checked rather than believed.
 
 | Class | Meaning | Routing action |
 |---|---|---|
-| **passable** | All driving lanes open, or only stopping/parking restrictions (a stopping ban is not a driving ban) | do not block |
+| **passable** | All driving lanes open, or only stopping/parking restrictions (a stopping ban is not a driving ban), or, without lane status, every lane operational and none restricted by the [lane counts](#lane-counts-datex-ii-v3) | do not block |
 | **restricted** | Some lanes closed or a partial closure (without a weight limit for the whole carriageway, see the next row), or a [lane restriction](#lane-restrictions) | do not block |
 | **restricted** | A [restriction](#restrictions): a closure for vehicles with certain characteristics, or a weight limit for the whole carriageway, also on a partial closure | block for vehicles |
-| **closed** | A full closure, confirmed or not contradicted by the lane status, or every lane of one direction closed | block (manual review if the closure is only inferred from the lane status) |
+| **closed** | A full closure, confirmed or not contradicted by the lane status, or every lane of one direction closed | block (manual review if the closure is only inferred from the lane status or the lane counts) |
 | **conditional** | Closed or restricted, but only at certain times ([details](#continuous-or-scheduled)) | manual review / do not block |
 | **conflicting** | The closure contradicts its own or its cause's lane status, or closed lanes are contradicted by a residual road width or a weight limit stated with them (see [Contradictions](#contradictions)) | manual review |
-| **unknown** | No closure claim, no lane restriction or weight limit, and no lane status or unknown lane codes | do not block |
+| **unknown** | No closure claim, no lane restriction or weight limit, and no lane status or unknown lane codes, and no lane counts that say more | do not block |
 
 *Block for vehicles* means: block the road for the vehicles the record names, keep it open for all
 others. The record's vehicle scope comes with it (`vehicleScope` in the [library](development.md#library)).
@@ -65,8 +65,8 @@ takes the first step that applies:
 | 1 | a closure (`roadClosed`, `carriagewayClosures`) for vehicles with certain characteristics | `restriction` |
 | 2 | any other closure (`roadClosed`, `carriagewayClosures`) | `fullClosure` |
 | 3 | a partial closure management type, for example `laneClosures` | `partialClosure` |
-| 4 | a lane status that closes all lanes | `fullClosure` |
-| 5 | a lane status that closes some lanes | `partialClosure` |
+| 4 | a lane status that closes all lanes, or without lane status no operational lane by the [lane counts](#lane-counts-datex-ii-v3) | `fullClosure` |
+| 5 | a lane status that closes some lanes, or without lane status fewer operational lanes than the road has | `partialClosure` |
 | 6 | a weight limit for the whole carriageway | `restriction` |
 | 7 | any other weight or width limit: for a single lane, or a width for the whole carriageway | `laneRestriction` |
 | 8 | a works record type, for example `MaintenanceWorks` | `roadworks` |
@@ -107,6 +107,22 @@ limit for the whole carriageway still keeps heavier vehicles off the road ([Outc
 **restriction**, and the Restriction filter keeps the record. In the library,
 `event.type === 'restriction'` tells whether a record is a restriction; `event.vehicleScope?.limited`
 tells whether it is limited to some vehicles.
+
+### Lane counts (DATEX II v3)
+
+DATEX II v3 has no lane status. A v3 record states its lanes in the impact instead, for the direction
+of its location: `numberOfOperationalLanes`, `numberOfLanesRestricted` and `originalNumberOfLanes`
+(in the impact or in the carriageway of the location). A record without lane status is typed by these
+counts (`typeBasis` `laneImpact`, steps 4 and 5):
+
+- no operational lane: `fullClosure`, `closed` with manual review (`conditional` when scheduled),
+  because the closure is only inferred;
+- fewer operational lanes than the road has: `partialClosure`, `restricted`;
+- every lane operational and none restricted: the type stays, and the record is `passable`.
+
+`numberOfLanesRestricted` alone closes nothing: a restricted lane may only be narrowed or limited in
+weight. A lane status, where a record has one, always comes first. The counts are not used as lane
+evidence for a closure claim, so they raise no `DQ-RW-001`, `DQ-RW-002` or `DQ-RW-003`.
 
 ### Outcomes
 

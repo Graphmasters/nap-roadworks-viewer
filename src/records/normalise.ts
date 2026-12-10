@@ -56,6 +56,7 @@ const LOCATION_METHODS: Record<string, string> = {
   pointAlongLinearElement: 'point along linear element',
   areaLocation: 'area',
   namedArea: 'named area',
+  gmlMultiPolygon: 'gmlMultiPolygon',
 }
 
 /** Display-only point elements: v2 `locationForDisplay`, v3 `coordinatesForDisplay`. */
@@ -63,6 +64,15 @@ export const DISPLAY_POINT_ELEMENTS = ['locationForDisplay', 'coordinatesForDisp
 
 /** Location method of a line written as coordinate text in a linearExtension (see collectGeometry). */
 export const LINEAR_EXTENSION_TEXT = 'linearExtension (coordinate text)'
+
+/**
+ * A polygon ring as a flat posList, read like `PendingGeometry.lines`. A ring in ETRS89 / UTM is
+ * already [lat, lon, …] in WGS 84 degrees and marked `projected`.
+ */
+export interface PolygonRing {
+  flat: number[]
+  projected?: true
+}
 
 /** Raw coordinates kept until the file-wide axis order is known. */
 export interface PendingGeometry {
@@ -77,6 +87,8 @@ export interface PendingGeometry {
   elementLines: LinearElementLine[]
   /** LinearElementByPoints read from linear locations, including those that could not be drawn. */
   elementsByPoints?: number
+  /** gmlPolygons of a v3 gmlMultiPolygon (AreaLocation): per polygon its rings, the exterior first. */
+  polygons?: PolygonRing[][]
   /** Points with explicit latitude/longitude elements (unambiguous axis order). */
   points: Array<[lat: number, lon: number]>
   /** True when `points` come only from display points (`locationForDisplay`, `coordinatesForDisplay`). */
@@ -146,6 +158,20 @@ function num(s: string | undefined): number | undefined {
   return Number.isFinite(n) ? n : undefined
 }
 
+/**
+ * What the lane counts of an impact say about the record's direction: `closure` when no lane is
+ * operational, `partial` when fewer lanes are operational than the road has, `open` when all are
+ * operational and none is restricted, undefined otherwise. A restricted lane alone is no closure: it
+ * may only be narrowed or limited in weight.
+ */
+export function laneImpactEvidence(li: LaneImpact): 'closure' | 'partial' | 'open' | undefined {
+  const { numberOfOperationalLanes: operational, originalNumberOfLanes: original, numberOfLanesRestricted: restricted } = li
+  if (operational === 0) return 'closure'
+  if (operational === undefined || original === undefined) return undefined
+  if (operational < original) return 'partial'
+  return !restricted ? 'open' : undefined
+}
+
 function commentsOf(rec: XmlElement): RoadEvent['comments'] {
   const out: RoadEvent['comments'] = []
   for (const gpc of childrenNamed(rec, 'generalPublicComment')) {
@@ -182,7 +208,8 @@ function laneDetailOf(rec: XmlElement): LaneDetail {
     if (n) laneNumbers.add(n)
     if (u) laneUsages.add(u)
     if (n && u) withUsage = true
-    else if (u) usageOnly = true
+    // The hard shoulder is outside the lane numbering (lane 1 is the lane next to it), so it has no number.
+    else if (u && u !== 'hardShoulder') usageOnly = true
     // v2 `affectedCarriagewayAndLanes/lane` is an enumeration value such as `lane1`.
     if (!lane.children.length && lane.text) laneNumbers.add(lane.text)
   }
@@ -222,10 +249,11 @@ function normaliseRecord(
     ...new Set(descendants(rec, 'roadOrCarriagewayOrLaneManagementType').map((e) => e.text).filter(Boolean)),
   ]
   const causeEl = child(rec, 'cause')
+  // v2 writes the id on managedCause itself; v3 on its objectReference child.
   const causeRecordIds = [
     ...new Set(
       descendants(causeEl, 'managedCause')
-        .map((e) => e.attrs['id'])
+        .map((e) => e.attrs['id'] ?? child(e, 'objectReference')?.attrs['id'])
         .concat(descendants(causeEl, 'causingSituationRecordReference').map((e) => e.attrs['id']))
         .filter((x): x is string => !!x),
     ),
@@ -267,6 +295,13 @@ function normaliseRecord(
   } else if (lanes.evidence === 'partial') {
     type = 'partialClosure'
     typeBasis = 'laneStatus'
+  } else if (lanes.evidence === 'absent' && laneImpactEvidence(laneImpact) === 'closure') {
+    // No lane status (v3 has none): the lane counts of the impact. They describe the record's direction.
+    type = 'fullClosure'
+    typeBasis = 'laneImpact'
+  } else if (lanes.evidence === 'absent' && laneImpactEvidence(laneImpact) === 'partial') {
+    type = 'partialClosure'
+    typeBasis = 'laneImpact'
   } else if (vehicleScope?.carriagewayMaxWeight !== undefined) {
     // A weight limit for the whole carriageway (allLanesCompleteCarriageway) applies to every lane, so no
     // heavier vehicle can use the road: a restriction, although no closure is reported and no lane is closed.
@@ -437,7 +472,84 @@ function collectGeometry(location: XmlElement, warnings: string[]): PendingGeome
     }
   }
   const byPoints = linearElementLines(location, warnings)
-  return { lines, textLines, projectedLines, labelMismatch, elementLines: byPoints.lines, elementsByPoints: byPoints.elements, points, displayOnly: points.length > 0 && displayOnly, coordinateDecimals: decimals, warnings }
+  const polygons = gmlPolygons(location, warnings, noteDecimals)
+  return {
+    lines,
+    textLines,
+    projectedLines,
+    labelMismatch,
+    elementLines: byPoints.lines,
+    elementsByPoints: byPoints.elements,
+    polygons,
+    points,
+    displayOnly: points.length > 0 && displayOnly,
+    coordinateDecimals: decimals,
+    warnings,
+  }
+}
+
+/**
+ * The gmlPolygons of a location (v3 AreaLocation / gmlMultiPolygon): the exterior ring first, then
+ * any interior rings, each as a flat posList. A ring that is not closed is closed here, with a
+ * warning. A ring that cannot be read, or has fewer than three distinct positions, is dropped with a
+ * warning, and with a dropped exterior the whole polygon. Rings in ETRS89 / UTM are reprojected like
+ * a gmlLineString; degrees under a UTM label are not drawn.
+ */
+function gmlPolygons(location: XmlElement, warnings: string[], noteDecimals: (tokens: string[]) => void): PendingGeometry['polygons'] {
+  const out: NonNullable<PendingGeometry['polygons']> = []
+  const ring = (el: XmlElement, srsName: string | undefined): PolygonRing | undefined => {
+    const what = `gmlPolygon ${el.local} ring`
+    const pl = child(el, 'posList') ?? firstDescendant(el, 'posList')
+    if (!pl) {
+      warnings.push(`${what} has no posList`)
+      return undefined
+    }
+    const dim = Number(pl.attrs['srsDimension'] ?? el.attrs['srsDimension'] ?? 2) || 2
+    const zone = utmZoneOf(el.attrs['srsName'] ?? srsName)
+    const tokens = pl.text.split(/[\s,]+/).filter(Boolean)
+    const values = tokens.map(Number)
+    if (values.some((v) => !Number.isFinite(v)) || values.length % dim !== 0) {
+      warnings.push(`${what} posList is not a list of positions with srsDimension ${dim}`)
+      return undefined
+    }
+    let flat: number[] = []
+    for (let i = 0; i < values.length; i += dim) flat.push(values[i]!, values[i + 1]!)
+    let projected: true | undefined
+    if (zone) {
+      if (flat.every((v) => Math.abs(v) <= 180)) {
+        warnings.push(`${what} is labelled ETRS89 / UTM but its coordinates are degrees; not drawn`)
+        return undefined
+      }
+      const wgs: number[] = []
+      for (let i = 0; i < flat.length; i += 2) wgs.push(...utmToWgs84(zone, flat[i]!, flat[i + 1]!))
+      flat = wgs
+      projected = true
+    } else noteDecimals(tokens)
+    const distinct = new Set<string>()
+    for (let i = 0; i < flat.length; i += 2) distinct.add(`${flat[i]} ${flat[i + 1]}`)
+    if (distinct.size < 3) {
+      warnings.push(`${what} has fewer than three distinct positions`)
+      return undefined
+    }
+    const n = flat.length
+    if (flat[0] !== flat[n - 2] || flat[1] !== flat[n - 1]) {
+      warnings.push(`${what} is not closed (its last position differs from its first); closed for drawing`)
+      flat.push(flat[0]!, flat[1]!)
+    }
+    return projected ? { flat, projected } : { flat }
+  }
+  for (const poly of descendants(location, 'gmlPolygon')) {
+    const srsName = poly.attrs['srsName']
+    const ext = child(poly, 'exterior')
+    const exterior = ext ? ring(ext, srsName) : undefined
+    if (!ext) warnings.push('gmlPolygon has no exterior ring')
+    if (!exterior) continue
+    const interiors = childrenNamed(poly, 'interior')
+      .map((el) => ring(el, srsName))
+      .filter((r): r is PolygonRing => !!r)
+    out.push([exterior, ...interiors])
+  }
+  return out
 }
 
 /**
