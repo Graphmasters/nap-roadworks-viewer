@@ -227,6 +227,14 @@ export function applyGeometry(event: RoadEvent, g: PendingGeometry, order: AxisO
   event.geometryNote = undrawableNote(event, g)
 }
 
+/**
+ * Explicit latitude/longitude pairs outside the WGS 84 degree ranges, e.g. projected metres written
+ * into latitude and longitude elements. DATEX II defines these elements as decimal degrees.
+ */
+export function notDegreePoints(points: Array<[lat: number, lon: number]>): Array<[lat: number, lon: number]> {
+  return points.filter(([lat, lon]) => Math.abs(lat) > 90 || Math.abs(lon) > 180)
+}
+
 /** Location methods whose absence of a drawing is explained per reference, not as "not decoded". */
 const EXPLAINED_METHODS = new Set(['gmlLineString', 'gmlMultiPolygon', 'pointCoordinates', 'locationForDisplay', 'coordinatesForDisplay', 'OpenLR (structured)', LINEAR_EXTENSION_TEXT])
 
@@ -254,6 +262,11 @@ function undrawableNote(event: RoadEvent, g: PendingGeometry): string {
   }
   // Drawn as a line or, from its pointCoordinates, as points whenever any of them is valid.
   if (byPoints) errors.add('The LinearElementByPoints is decoded but has no start and end point with valid WGS 84 coordinates (see the location warnings).')
+  const bad = notDegreePoints(event.referencePoints)
+  if (bad.length)
+    errors.add(
+      `Its latitude ${bad[0]![0].toFixed(2)} and longitude ${bad[0]![1].toFixed(2)} are not decimal degrees. DATEX II requires ETRS89 degrees here, so the point cannot be placed. This is an error in the feed.`,
+    )
   if (!limits.size && !errors.size) return `The record has no location reference with coordinates. ${VIEWER_LIMITATION}`
   return [...limits, ...errors, ...(errors.size ? [] : [VIEWER_LIMITATION])].join(' ')
 }

@@ -3,6 +3,8 @@
 // profile documentation: they are labelled as such and never presented as a full conformance test.
 
 import type { FeedMeta, Finding, RoadEvent } from '../model'
+import { notDegreePoints } from '../location/geometry'
+import { utmZoneOf } from '../location/projection'
 import { LINEAR_EXTENSION_TEXT } from '../records/normalise'
 
 export interface ProfileContext {
@@ -21,6 +23,15 @@ export interface Profile {
 }
 
 const WORKS = new Set(['MaintenanceWorks', 'ConstructionWorks', 'Roadworks'])
+
+/**
+ * True for a gmlLineString srsName the MDM profile allows: ETRS89 or WGS 84 as geodetic
+ * coordinates, optionally with an EPSG code. Projected systems such as ETRS89 / UTM are not allowed.
+ */
+export function isGeodeticSrs(srsName: string): boolean {
+  if (utmZoneOf(srsName)) return false
+  return /ETRS\s*89|WGS\s*84|EPSG\s*:{0,2}\s*(4326|4258)\b/i.test(srsName)
+}
 
 const generic = (v: '2' | '3'): Profile => ({
   id: `datex2-v${v}`,
@@ -67,6 +78,34 @@ export const PROFILES: Profile[] = [
             layer: 'profile',
             message: 'Traffic management record without a managedCause link.',
             explanation: 'Heuristic: MDM closure records normally point to the works record that causes them. Without the link, the closure cannot be checked against the lane layout.',
+            situationId: e.situationId,
+            recordIds: [e.id],
+            xmlPath: e.xmlPath,
+          })
+        const bad = notDegreePoints(e.referencePoints)
+        if (bad.length)
+          out.push({
+            ruleId: 'MDM-H03',
+            severity: 'warning',
+            layer: 'profile',
+            message: `Point coordinates are not decimal degrees, e.g. latitude ${bad[0]![0].toFixed(2)}, longitude ${bad[0]![1].toFixed(2)} (${bad.length} of ${e.referencePoints.length} points).`,
+            explanation:
+              'Profile requirement (MDM 04-00-00, sections 3.1.2, 3.2.2, 3.3.3 and annex A.6): the latitude and longitude of a point are geodetic ETRS89 decimal degrees, and projected coordinates must be converted first. Values outside ±90 / ±180 are projected metres. The schema accepts them, because it types latitude and longitude as float.',
+            remedy: 'Publish latitude and longitude in decimal degrees (ETRS89, or WGS 84 without conversion).',
+            situationId: e.situationId,
+            recordIds: [e.id],
+            xmlPath: e.xmlPath,
+          })
+        const srs = (e.gmlSrsNames ?? []).filter((s) => !isGeodeticSrs(s))
+        if (srs.length)
+          out.push({
+            ruleId: 'MDM-H04',
+            severity: 'warning',
+            layer: 'profile',
+            message: `gmlLineString srsName ${srs.map((s) => `"${s}"`).join(', ')} is not ETRS89 or WGS 84.`,
+            explanation:
+              'Profile requirement (MDM 04-00-00, section 3.1.4 and annex A.6): the srsName of a gmlLineString is ETRS89 or WGS84, optionally with an EPSG code, and its coordinates are geodetic. A projected system such as ETRS89 / UTM (EPSG:25832) is not allowed; the coordinates must be converted first. The viewer still reprojects and draws the line.',
+            remedy: 'Publish the posList in ETRS89 or WGS 84 degrees (latitude, longitude) and set srsName to match.',
             situationId: e.situationId,
             recordIds: [e.id],
             xmlPath: e.xmlPath,

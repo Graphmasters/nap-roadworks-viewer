@@ -83,6 +83,8 @@ export interface PendingGeometry {
   projectedLines?: Array<{ epsg: 25832 | 25833; flat: number[] }>
   /** A gmlLineString labelled ETRS89 / UTM whose coordinates are degrees. Not drawn, not checked. */
   labelMismatch?: 'EPSG:25832' | 'EPSG:25833'
+  /** srsName of each gmlLineString, as written (one entry per element that has one). */
+  srsNames?: string[]
   /** LinearElementByPoints polylines, cut to their fromPoint/toPoint (explicit lat/lon). */
   elementLines: LinearElementLine[]
   /** LinearElementByPoints read from linear locations, including those that could not be drawn. */
@@ -392,6 +394,8 @@ function normaliseRecord(
     situationSpan,
     warnings,
   }
+  const gmlSrsNames = [...new Set(geometry.srsNames ?? [])]
+  if (gmlSrsNames.length) event.gmlSrsNames = gmlSrsNames
   return { event, geometry }
 }
 
@@ -405,11 +409,14 @@ function collectGeometry(location: XmlElement, warnings: string[]): PendingGeome
   const noteDecimals = (tokens: Array<string | undefined>) => {
     for (const t of tokens) if (t && Math.abs(Number(t)) <= 180) decimals = Math.max(decimals ?? 0, decimalsOf(t))
   }
+  const srsNames: string[] = []
   for (const ls of descendants(location, 'gmlLineString')) {
+    const srsName = ls.attrs['srsName'] ?? child(ls, 'srsName')?.text
+    if (srsName?.trim()) srsNames.push(srsName.trim())
     const pl = child(ls, 'posList') ?? firstDescendant(ls, 'posList')
     if (!pl) continue
     const dim = Number(pl.attrs['srsDimension'] ?? ls.attrs['srsDimension'] ?? 2) || 2
-    const zone = utmZoneOf(ls.attrs['srsName'] ?? child(ls, 'srsName')?.text)
+    const zone = utmZoneOf(srsName)
     const tokens = pl.text.split(/[\s,]+/).filter(Boolean)
     if (!zone && tokens.every((t) => Math.abs(Number(t)) <= 180)) noteDecimals(tokens)
     const values = tokens.map(Number)
@@ -478,6 +485,7 @@ function collectGeometry(location: XmlElement, warnings: string[]): PendingGeome
     textLines,
     projectedLines,
     labelMismatch,
+    srsNames,
     elementLines: byPoints.lines,
     elementsByPoints: byPoints.elements,
     polygons,
