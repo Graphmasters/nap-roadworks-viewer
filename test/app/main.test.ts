@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AnalysisResult } from '../../src/index'
 import type { WorkerRequest, WorkerResponse } from '../../app/worker'
 import type { XsdOutcome } from '../../app/xsd'
-import { LINE_C, V2_MDM, V2_NO_CONFLICT, v2ClosureRec, v2Doc, v2Impact, v2Situation } from '../fixtures'
+import { LINE_C, V2_MDM, V2_NO_CONFLICT, v2ClosureRec, v2Doc, v2Impact, v2Rec, v2RoadworksLayout, v2Situation } from '../fixtures'
 import { analyse, deferred, pageBody, trackListeners, wait } from './support'
 
 // main.ts is the page: it finds its elements by id, starts the worker and the map, and keeps the state of the open
@@ -331,6 +331,19 @@ describe('work that was started for the previous file', () => {
     const second = openFile('b.xml', V2_NO_CONFLICT)
     worker().emit({ type: 'error', id: second.id, message: 'unexpected end of file' })
     expect(text('progress-text')).toContain('Could not read the file: unexpected end of file')
+  })
+})
+
+describe('the Record tab', () => {
+  const rsaPlan = () => [...$('inspector').querySelectorAll('dt')].find((d) => d.textContent === 'RSA plan')?.nextElementSibling?.textContent
+
+  it('shows the RSA plan of the works with its source element, and no row for a record without one', async () => {
+    await load('a.xml', v2Doc(v2Situation('P-1', v2Rec('P-1-A', LINE_C, { after: v2RoadworksLayout('D III / 1r') }), v2Rec('P-1-B', LINE_C))))
+    fake.handlers!.onSelectEvent(0)
+    expect(rsaPlan()).toBe('D III / 1rroadworksLayout')
+    fake.handlers!.onSelectEvent(1)
+    expect(text('inspector')).toContain('P-1-B')
+    expect(rsaPlan()).toBeUndefined()
   })
 })
 

@@ -213,6 +213,7 @@ function renderRecord(el: HTMLElement, r: AnalysisResult, e: RoadEvent, cb: Insp
       ['Length affected', e.lengthAffected !== undefined ? `${e.lengthAffected.toLocaleString('en')} m` : undefined],
       ['Direction', e.direction],
       ['Work type', e.workTypes.join(', ') || undefined],
+      ['RSA plan', e.roadworksLayout ? [e.roadworksLayout, prov('roadworksLayout')] : undefined],
       ['Lane detail', laneDetailText(e) || undefined],
       ['Speed', [e.speedManagementTypes.join(', '), e.temporarySpeedLimit !== undefined ? `${e.temporarySpeedLimit} km/h` : ''].filter(Boolean).join(' · ') || undefined],
       ['Lanes', e.laneCodes.length ? e.laneCodes.map((c) => `${c.field}=${c.value}`).join(', ') : undefined],

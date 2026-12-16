@@ -24,6 +24,7 @@ import {
   v2LaneRestriction,
   v2Period,
   v2Rec,
+  v2RoadworksLayout,
   v2Situation,
   v3Doc,
   v3Record,
@@ -154,6 +155,12 @@ describe('records and locations', () => {
     expect(ext.map((s) => s.normalizedStatus)).toEqual(['noStopping', 'open', 'open', 'noStopping'])
     expect(ext.map((s) => s.direction)).toEqual(['oncoming', 'oncoming', 'direction', 'direction'])
     expect(rules(r).has('LANE-002')).toBe(true)
+  })
+
+  it('reads the RSA plan of the works as written, and leaves it out when missing or empty', async () => {
+    const layouts = ['B I/5', 'D III / 1r', 'in Anlehnung an C I / 5', '']
+    const r = await run(v2Doc(v2Situation('P-1', ...layouts.map((l, i) => v2Rec(`P-1-${i}`, LINE_C, { after: v2RoadworksLayout(l) })), v2Rec('P-1-none', LINE_C))))
+    expect(r.events.map((e) => e.roadworksLayout)).toEqual(['B I/5', 'D III / 1r', 'in Anlehnung an C I / 5', undefined, undefined])
   })
 })
 

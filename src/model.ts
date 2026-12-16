@@ -317,6 +317,11 @@ export interface RoadEvent {
   mobilityType?: string
   /** Work type values: maintenanceWorkType, constructionWorkType (v3), roadMaintenanceType (v2). */
   workTypes: string[]
+  /**
+   * `roadworksLayout` as written (German roadworks profiles, `roadworksExtended`): the RSA standard plan
+   * (*Regelplan*) of the works, e.g. `B I/5`. Publishers write it in different ways, some as free text.
+   */
+  roadworksLayout?: string
   /** `operatorActionStatus` / `actionStatus` (e.g. `implemented`, `terminated`). */
   operatorActionStatus?: string
   laneDetail: LaneDetail

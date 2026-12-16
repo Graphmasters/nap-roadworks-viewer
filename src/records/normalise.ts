@@ -375,6 +375,7 @@ function normaliseRecord(
     roadworksDuration: deepestText(rec, 'roadworksDuration'),
     mobilityType: deepestText(rec, 'mobilityType'),
     workTypes: textsOf(rec, 'roadMaintenanceType', 'maintenanceWorkType', 'constructionWorkType'),
+    roadworksLayout: textAt(rec, 'roadworksExtension', 'roadworksExtended', 'roadworksLayout'),
     operatorActionStatus: deepestText(rec, 'operatorActionStatus'),
     laneDetail: laneDetailOf(rec),
     speedManagementTypes: textsOf(rec, 'speedManagementType'),
