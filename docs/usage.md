@@ -114,7 +114,7 @@ in the URL.
 
 | Tab | Shows |
 |---|---|
-| **Record** | Type, validity and restrictions ([below](#validity-and-restrictions)), management types, cause links, situation with its other records, location methods, the drawn geometry with its source and confidence (*direct* or *approximate*), and OpenLR references: their points and road classes (FRC, LFRCNP) as published, with the OSM road class hierarchy for comparison. |
+| **Record** | Type, validity and restrictions ([below](#validity-and-restrictions)), management types, cause links, the RSA plan of the works as published (`roadworksLayout`, German roadworks profiles), situation with its other records, location methods, the drawn geometry with its source and confidence (*direct* or *approximate*), and OpenLR references: their points and road classes (FRC, LFRCNP) as published, with the OSM road class hierarchy for comparison. |
 | **QA** | Which [RTTI criteria](rtti.md) this record holds down and why, then every finding about the record. |
 | **XML** | The original XML of the record or of its whole situation, cut from the file. |
 | **Lanes** | DATEX II lane status next to the OSM lane layout of the matched way ([details](matching-lanes.md#lanes)). |

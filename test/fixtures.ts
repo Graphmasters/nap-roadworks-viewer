@@ -467,6 +467,10 @@ export function v2Impact(laneStatus: string | undefined, extended = '', residual
         </impact>`
 }
 
+/** The RSA plan of the works (`roadworksLayout`, German roadworks profiles); goes after the location. */
+export const v2RoadworksLayout = (layout: string) => `
+        <roadworksExtension><roadworksExtended><roadworksIdentifier>AS-1</roadworksIdentifier><roadworksLayout>${layout}</roadworksLayout></roadworksExtended></roadworksExtension>`
+
 export interface V2RecOptions {
   type?: string
   from?: string
